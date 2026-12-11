@@ -5,6 +5,10 @@ the policy for each client; they should not replace the factory's primary handle
 just to change one setting. Replacing it can discard pooling, proxy, cookie or
 certificate settings established elsewhere.
 
+The redirect extension is also available to the channel through `Niobium.Helper`.
+It keeps its `Niobium.Platform` namespace and the Platform assembly forwards the
+existing type so compiled callers can continue to use it.
+
 ## Automatic redirects
 
 `ConfigureAutoRedirect` configures the existing `SocketsHttpHandler` or

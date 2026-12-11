@@ -42,7 +42,7 @@ namespace Niobium.Platform.Identity
                 rsa.ImportFromPem(options.Value.IDTokenPublicKey);
                 TokenValidationParameters parameters = new()
                 {
-                    IssuerSigningKey = new RsaSecurityKey(rsa) { KeyId = "0" },
+                    IssuerSigningKey = new RsaSecurityKey(rsa.ExportParameters(includePrivateParameters: false)) { KeyId = "0" },
                     ValidateIssuerSigningKey = true,
                     ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
                     RequireSignedTokens = true,

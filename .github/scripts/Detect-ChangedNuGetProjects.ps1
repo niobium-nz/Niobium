@@ -7,6 +7,7 @@ param(
 	[string] $EventName = $env:GITHUB_EVENT_NAME,
 	[string] $BaseSha,
 	[string] $HeadSha = $env:GITHUB_SHA,
+	[ValidatePattern('^[1-9][0-9]*$')] [string] $RunNumber,
 	[string] $GitHubOutput = $env:GITHUB_OUTPUT,
 	[switch] $PassThru
 )
@@ -168,8 +169,22 @@ if (-not $shouldBuildAll -and $null -eq $ChangedFiles) {
 }
 
 $effectiveChangedFiles = if ($null -eq $ChangedFiles) { [string[]] @() } else { [string[]] @($ChangedFiles) }
+$versionFile = '.github/nuget-version'
+$startsReleaseLine = $false
+if ($RunNumber) {
+	$baseVersion = (Get-Content -LiteralPath (Join-Path $resolvedRoot $versionFile) -Raw) -replace '\r?\n\z', ''
+	if ($baseVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+		throw "$versionFile must contain a major and minor version."
+	}
+	$startsReleaseLine = ($EventName -in @('pull_request', 'push')) -and ($effectiveChangedFiles -ccontains $versionFile)
+	$revision = if ($startsReleaseLine) { '0' } else { $RunNumber }
+	if ($GitHubOutput) {
+		"base_version=$baseVersion" | Out-File -FilePath $GitHubOutput -Encoding utf8 -Append
+		"package_revision=$revision" | Out-File -FilePath $GitHubOutput -Encoding utf8 -Append
+	}
+}
 $effectiveChangedFiles | ForEach-Object { Write-Host "Changed: $_" }
-$result = Select-ChangedNuGetProjects -Projects $projects -Files $effectiveChangedFiles -SelectAll:$shouldBuildAll
+$result = Select-ChangedNuGetProjects -Projects $projects -Files $effectiveChangedFiles -SelectAll:($shouldBuildAll -or $startsReleaseLine)
 
 Write-Host "Projects selected for versioning: $([string]::Join(', ', $result.SelectedProjectPaths))"
 Write-Host "Package IDs selected for publishing: $([string]::Join(', ', $result.PackageIds))"

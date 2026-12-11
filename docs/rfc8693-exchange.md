@@ -35,7 +35,7 @@ Arrows show responsibilities and reuse, not a complete ProjectReference graph. B
 | [PrincipalParser](../Niobium.Platform.Identity/PrincipalParser.cs) | New strict `ParseIdentityAssertionAsync` path | Existing callers of the legacy parser are not all migrated |
 | [AccessTokenMiddleware](../Niobium.Platform.Identity/AccessTokenMiddleware.cs) | POST/form exchange and OAuth JSON response replacing legacy GET/header output | Generic role/entitlement issuance; not Invoicing's scope-aware authorization server |
 | [Channel IdentityService](../Niobium.Channel.Identity/IdentityService.cs) | Form POST and JSON access-token parsing | Identity authentication still uses its existing separate header/challenge contract |
-| [Channel DI](../Niobium.Channel.Identity/DependencyModule.cs) and [Blazor DI](../Niobium.Channel.Identity.Blazor/DependencyModule.cs) | Candidate redirect/retry controls and browser hook | Native review found a redirect-policy composition defect; see release blockers below |
+| [Channel DI](../Niobium.Channel.Identity/DependencyModule.cs) and [Blazor DI](../Niobium.Channel.Identity.Blazor/DependencyModule.cs) | Shared client-specific redirect policy, unsafe-method retry control and browser hook | Directly constructed clients need equivalent transport settings |
 
 The middleware recognizes the configured access-token route, default `/token`. It requires POST and form content, rejects query parameters and ambiguous/unsupported forms, validates a registered public client and the exact HTTPS resource, then validates the assertion. It returns `access_token`, `issued_token_type`, `token_type` and `expires_in` as JSON. The former `Authorization` response header is not an exchange success contract. Responses carry `Cache-Control: no-store` and `Pragma: no-cache`.
 
@@ -86,7 +86,7 @@ Functions consumers must expose a POST route matching the configured endpoint an
 
 Channel's exchange method no longer reads a token from the `Authorization` response header. Its Identity authentication method and resource-token method remain separate protocols. Update server and client packages together; the owner-approved breaking cutover does not require two permanent dialects.
 
-The native client registration attempts to disable redirects and unsafe-method retry; Blazor sets the browser fetch redirect option to `error`. **Do not yet rely on the native redirect claim as a guarantee:** review found that host-wide shared redirect policy can override the candidate's direct handler callback. Fix that through the shared policy mechanism and test composition. A direct `IdentityService` construction also needs a correctly configured transport. Do not use the existing default Channel authenticator's process-wide saved-token state for a multi-user server login transaction.
+The native client registration disables redirects through the shared client policy, which takes precedence over host-wide redirect defaults. The standard retry policy disables retries for unsafe methods. Blazor sets the browser fetch redirect option to `error`. Configure an equivalent transport when constructing `IdentityService` directly. In a multi-user server UI, keep saved tokens in the individual login transaction.
 
 ## Release and adoption gates
 
@@ -108,6 +108,6 @@ flowchart TD
     Invoice --> E2E
 ```
 
-Read [package upgrades](package-upgrades.md) and [PR approval handoff](pr-approval-handoff.md). The inspected publication workflow still uses a `4.2` base version. A new breaking version and affected-consumer inventory must be settled before publishing; this documentation does not change the workflow or invent an available package version. Include transitive dependent packages and verify actual feed availability and resolved graphs before consumer adoption.
+The first release of this contract is planned for **5.0.0**. The Publish workflow builds every project for the initial release so all framework dependency packages share the 5.0.0 baseline. Verify the published versions and resolved graphs before [consumer upgrades](package-upgrades.md). Follow the [PR approval handoff](pr-approval-handoff.md) for merge and publication.
 
-The initial candidate at `20ce75b5d05b50e8afbd943d2ecbf468eaf0f560` failed [Publish run 48725472887](https://github.com/niobium-nz/Niobium/actions/runs/48725472887) during restore due to package vulnerability audit errors. Build and platform tests did not execute. Native review also found RSA verification-provider lifetime and redirect-policy issues. The [review ledger](authentication-redesign-review.md) records these as open requirements, not fixed behavior. Do not suppress audit checks or mark review threads resolved through documentation alone.
+The initial candidate at `20ce75b5d05b50e8afbd943d2ecbf468eaf0f560` failed package vulnerability auditing in [Publish run 48725472887](https://github.com/niobium-nz/Niobium/actions/runs/48725472887). The updated framework pins patched cryptography and Blazor dependencies and covers repeated validation with the same RSA public key and redirect composition in the platform suite. See the [review ledger](authentication-redesign-review.md) for service work that follows framework publication.

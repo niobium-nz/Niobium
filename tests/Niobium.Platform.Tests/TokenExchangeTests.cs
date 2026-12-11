@@ -111,6 +111,9 @@ namespace Niobium.Platform.Tests
             {
                 ClaimsPrincipal principal = await parser.ParseIdentityAssertionAsync(token, audience);
                 Assert.AreEqual(user.ToString(), principal.FindFirst(ClaimTypes.Sid)!.Value);
+
+                ClaimsPrincipal repeated = await parser.ParseIdentityAssertionAsync(token, audience);
+                Assert.AreEqual(user.ToString(), repeated.FindFirst(ClaimTypes.Sid)!.Value);
             }
             else
             {

@@ -89,6 +89,26 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public void IdentityClient_DisablesRedirectsWhenSharedDefaultsEnableThem()
+        {
+            ServiceCollection services = new();
+            services.AddHttpClient("unrelated");
+            Niobium.Channel.Identity.DependencyModule.AddIdentity(services, options =>
+            {
+                options.App = Guid.NewGuid();
+                options.IDTokenHost = "https://identity.example.invalid";
+                options.AccessTokenHost = "https://service.example.invalid";
+                options.ResourceTokenHost = "https://service.example.invalid";
+            }, testMode: true);
+            services.ConfigureHttpClientDefaults(http => http.ConfigureAutoRedirect(true));
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            string identityClient = nameof(Niobium.Channel.Identity.IdentityService);
+            Assert.IsFalse(((SocketsHttpHandler)Primary(provider, identityClient)).AllowAutoRedirect);
+            Assert.IsTrue(((SocketsHttpHandler)Primary(provider, "unrelated")).AllowAutoRedirect);
+        }
+
+        [TestMethod]
         [DataRow(false, false)]
         [DataRow(false, true)]
         [DataRow(true, false)]

@@ -88,6 +88,20 @@ try {
 	Assert-SequenceEqual -Expected @('A/A.csproj', 'B/B.csproj', 'C/C.csproj') -Actual $result.SelectedProjectPaths -Message 'Traversal should pass through a non-packable intermediary.'
 	Assert-SequenceEqual -Expected @('A', 'C') -Actual $result.PackageIds -Message 'Non-packable projects should not be published.'
 
+	$workflowDir = Join-Path $tempRoot '.github'
+	$null = New-Item -ItemType Directory -Path $workflowDir
+	Set-Content -LiteralPath (Join-Path $workflowDir 'nuget-version') -Value '5.0'
+	foreach ($event in @('pull_request', 'push')) {
+		$outputPath = Join-Path $tempRoot "$event-output"
+		$release = & $detector -RepositoryRoot $tempRoot -ChangedFiles '.github/nuget-version' -EventName $event -RunNumber '123' -GitHubOutput $outputPath -PassThru
+		Assert-SequenceEqual -Expected @('A', 'C') -Actual $release.PackageIds -Message "A new release line on $event should include every packable project."
+		Assert-SequenceEqual -Expected @('base_version=5.0', 'package_revision=0') -Actual (Get-Content -LiteralPath $outputPath -TotalCount 2) -Message 'The first release establishes the .0 dependency baseline.'
+	}
+	$outputPath = Join-Path $tempRoot 'patch-output'
+	$patch = & $detector -RepositoryRoot $tempRoot -ChangedFiles 'A/Class.cs' -EventName 'push' -RunNumber '124' -GitHubOutput $outputPath -PassThru
+	Assert-SequenceEqual -Expected @('A') -Actual $patch.PackageIds -Message 'Later builds continue to publish only selected packages.'
+	Assert-SequenceEqual -Expected @('base_version=5.0', 'package_revision=124') -Actual (Get-Content -LiteralPath $outputPath -TotalCount 2) -Message 'Later builds should use the workflow run number.'
+
 	& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson ($result.SelectedProjectPaths | ConvertTo-Json -Compress -AsArray)
 	$propsPath = Join-Path $tempRoot 'Directory.Build.props'
 	[xml] $props = Get-Content -LiteralPath $propsPath
