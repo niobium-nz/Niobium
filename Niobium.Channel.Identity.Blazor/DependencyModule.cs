@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.WebAssembly.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Channel.Blazor;
 using Niobium.Identity;
@@ -22,6 +23,9 @@ namespace Niobium.Channel.Identity.Blazor
             {
                 services.AddIdentity(options, testMode: testMode);
             }
+
+            services.PostConfigure<IdentityServiceOptions>(o =>
+                o.ConfigureBrowserTokenExchangeRequest = request => request.SetBrowserRequestOption("redirect", "error"));
 
             services.AddChannelBlazor();
 

@@ -18,6 +18,9 @@
 
         public string AccessTokenIssuer { get; set; } = Niobium.Identity.Constants.DefaultAccessTokenIssuer;
 
+        /// <summary>Explicit public integration client IDs allowed to exchange assertions for this service.</summary>
+        public string[] TokenExchangeClientIds { get; set; } = [];
+
         public string DefaultRole { get; set; } = Niobium.Identity.Constants.DefaultRole;
 
         public string? AccessTokenSecret { get; set; }

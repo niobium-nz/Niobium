@@ -2,6 +2,8 @@
 
 Start here when extending Niobium or building a service on it. These guides describe the framework as implemented, using Store, Notification and Invoicing as consumer evidence. They are not a claim that every consumer uses every framework feature or that deployed infrastructure has been security-audited.
 
+The 11 December 2026 authentication redesign has its own [framework exchange/adoption guide](rfc8693-exchange.md) and [cross-repository review ledger](authentication-redesign-review.md). They link to canonical Identity documentation and Invoicing's service-owned OAuth design, include Mermaid diagrams, and distinguish the unverified candidate from the required target. Their newer source baselines do not rewrite the historical baseline below.
+
 ## Reading paths
 
 | Task | Read |
@@ -11,6 +13,7 @@ Start here when extending Niobium or building a service on it. These guides desc
 | Name model keys or change ID, JSON or Blob-path representations | [Model contracts](model-contracts.md) |
 | Add a domain, entity, repository or conditional write | [Rich domains and data access](domain-data-access.md) |
 | Add authenticated endpoints or work with identity/access tokens | [Security, authentication and tokens](security-and-tokens.md) |
+| Adopt the RFC 8693 candidate or understand the coordinated auth redesign | [Exchange and package adoption](rfc8693-exchange.md) · [Repository coverage and review ledger](authentication-redesign-review.md) |
 | Grant direct access to Tables, Blob containers or queues | [Resource authorization and credentials](resource-access.md) |
 | Read, write or expose files | [Files and Blob storage](files-and-blob-storage.md) |
 | Publish commands, consume events or design retries | [Messaging and delivery](messaging.md) |

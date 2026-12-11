@@ -11,6 +11,8 @@ namespace Niobium.Channel.Identity
 
         public string? ChallengeSubject { get; set; }
 
+        public string? OAuthError { get; set; }
+
         public HttpStatusCode StatusCode { get; set; }
     }
 }

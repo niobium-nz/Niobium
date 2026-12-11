@@ -28,6 +28,12 @@
 
         public string AccessTokenIssuer { get; set; } = Niobium.Identity.Constants.DefaultAccessTokenIssuer;
 
+        /// <summary>Registered public client ID; defaults to the configured application GUID.</summary>
+        public string? TokenExchangeClientId { get; set; }
+
+        /// <summary>Browser transport hook. The host must configure the request not to follow redirects.</summary>
+        public Action<HttpRequestMessage>? ConfigureBrowserTokenExchangeRequest { get; set; }
+
         public string LoginUri { get; set; } = DefaultLoginUri;
 
         public TimeSpan MaxClockSkewTolerence { get; set; } = TimeSpan.FromMinutes(5);

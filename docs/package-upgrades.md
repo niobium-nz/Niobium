@@ -20,15 +20,18 @@ The [Publish workflow](../.github/workflows/main.yaml) calls
 [Detect-ChangedNuGetProjects.ps1](../.github/scripts/Detect-ChangedNuGetProjects.ps1).
 The script selects projects with changed files under their project directories,
 then follows reverse `ProjectReference` edges to include every transitive dependent.
-Packable selected projects are published together with the workflow's version,
-currently `4.2.<run number>`. A dependent integration library can therefore receive
-a new version even when its own source did not change.
+Packable selected projects are published together with the version line in
+[`.github/nuget-version`](../.github/nuget-version). A change to that file builds
+every project and publishes every packable project at `<major>.<minor>.0`, the
+dependency baseline for the new line. Later releases use
+`<major>.<minor>.<run number>` and select only changed projects and their
+dependents. A dependent integration library can therefore receive a new version
+even when its own source did not change.
 
-Unchanged dependencies outside that selected set are not republished. The latest
-version is specific to each package; do not assign the newest release number to
-every package or assume every package has that version. Root documentation changes
-alone select no packages. The explicit `buildAllProjects` workflow input selects
-all projects. Pull request runs build and test but do not publish packages.
+Later releases keep unchanged dependencies at the published `.0` minimum.
+Check each package for the latest available version. Root documentation changes
+alone select no packages. The `buildAllProjects` workflow input selects all
+projects. Pull request runs build and test without publishing packages.
 
 ## Verified example: the 4.2.70 redirect release
 
@@ -51,7 +54,7 @@ and ReCaptcha integration references are also upgraded to 4.2.70. Existing direc
 Abstractions, File and Messaging references in Contracts/Core move to 4.2.66.
 The three extra Server references to Platform, Abstractions and Helper are redundant.
 
-### Current package metadata limitation
+### Package metadata limitation in 4.2 releases
 
 [New-ProjectVersionProps.ps1](../.github/scripts/New-ProjectVersionProps.ps1) gives
 selected projects the release version and unselected projects the base version

@@ -19,7 +19,6 @@ jobs:
       id-token: write
     runs-on: ubuntu-latest
     env:
-      buildVersion: "4.2"
       projectToPublish: "**/*.csproj"
       runTests: "false"
       nugetFeedUrl: "https://api.nuget.org/v3/index.json"
@@ -43,7 +42,7 @@ jobs:
         BUILD_ALL_PROJECTS: ${{ inputs.buildAllProjects }}
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: ./.github/scripts/Detect-ChangedNuGetProjects.ps1 -BaseSha $env:BASE_SHA -HeadSha $env:HEAD_SHA
+      run: ./.github/scripts/Detect-ChangedNuGetProjects.ps1 -BaseSha $env:BASE_SHA -HeadSha $env:HEAD_SHA -RunNumber '${{ github.run_number }}'
 
     - name: Test Workflow Scripts
       shell: pwsh
@@ -53,7 +52,7 @@ jobs:
       shell: pwsh
       env:
         SELECTED_PROJECT_PATHS: ${{ steps.changed-packages.outputs.selected_project_paths }}
-      run: ./.github/scripts/New-ProjectVersionProps.ps1 -BaseVersion '${{ env.buildVersion }}' -RunNumber '${{ github.run_number }}' -SelectedProjectPathsJson $env:SELECTED_PROJECT_PATHS
+      run: ./.github/scripts/New-ProjectVersionProps.ps1 -BaseVersion '${{ steps.changed-packages.outputs.base_version }}' -RunNumber '${{ steps.changed-packages.outputs.package_revision }}' -SelectedProjectPathsJson $env:SELECTED_PROJECT_PATHS
 
     - name: Restore Packages
       run: dotnet restore
@@ -109,7 +108,7 @@ jobs:
     
     - name: Publish NuGet Package
       if: ${{ github.event_name != 'pull_request' && steps.changed-packages.outputs.has_changes == 'true' }}
-      run: ./.github/scripts/Publish-NuGetPackages.ps1 -PackageIds $env:CHANGED_PACKAGE_IDS -PackageVersion '${{ env.buildVersion }}.${{ github.run_number }}' -NuGetFeedUrl $env:NUGET_FEED_URL -NuGetApiKey $env:NUGET_API_KEY
+      run: ./.github/scripts/Publish-NuGetPackages.ps1 -PackageIds $env:CHANGED_PACKAGE_IDS -PackageVersion '${{ steps.changed-packages.outputs.base_version }}.${{ steps.changed-packages.outputs.package_revision }}' -NuGetFeedUrl $env:NUGET_FEED_URL -NuGetApiKey $env:NUGET_API_KEY
       shell: pwsh
       env:
         NUGET_FEED_URL: ${{ env.nugetFeedUrl }}

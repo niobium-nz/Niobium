@@ -34,7 +34,7 @@ foreach ($packageId in @($PackageIds -split ',' | Where-Object { -not [string]::
 	foreach ($package in $packages) {
 		if ($published.Add($package.FullName)) {
 			Write-Host "Publishing $($package.Name)"
-			& dotnet nuget push $package.FullName --source $NuGetFeedUrl --api-key $NuGetApiKey
+			& dotnet nuget push $package.FullName --source $NuGetFeedUrl --api-key $NuGetApiKey --skip-duplicate
 			if ($LASTEXITCODE -ne 0) {
 				throw "Failed to publish $($package.Name)."
 			}

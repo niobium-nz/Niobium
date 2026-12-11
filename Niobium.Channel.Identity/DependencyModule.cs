@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Http.Resilience;
 using Niobium.Identity;
+using Niobium.Platform;
 using System.Net.Http.Headers;
 
 namespace Niobium.Channel.Identity
@@ -23,9 +25,13 @@ namespace Niobium.Channel.Identity
             services.Configure<IdentityServiceOptions>(o => { options?.Invoke(o); o.Validate(); });
 
             IHttpClientBuilder httpClientBuilder = services.AddHttpClient<IdentityService>();
+            if (!OperatingSystem.IsBrowser())
+            {
+                httpClientBuilder.ConfigureAutoRedirect(false);
+            }
             if (!testMode)
             {
-                httpClientBuilder.AddStandardResilienceHandler();
+                httpClientBuilder.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
             }
 
             IHttpClientBuilder httpClientBuilder2 = services.AddHttpClient(Constants.PlatformAPIHttpClientName, (sp, httpClient) =>

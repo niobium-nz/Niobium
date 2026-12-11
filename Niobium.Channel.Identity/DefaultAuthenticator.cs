@@ -309,7 +309,7 @@ namespace Niobium.Channel.Identity
             }
             else
             {
-                if (result.StatusCode == HttpStatusCode.Unauthorized)
+                if (result.StatusCode == HttpStatusCode.Unauthorized || result.OAuthError == "invalid_grant")
                 {
                     await InitializeIDTokenAsync(null, false);
                     await OnAuthenticationUpdated(false, cancellationToken);
