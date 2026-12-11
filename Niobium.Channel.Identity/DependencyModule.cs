@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Http.Resilience;
 using Niobium.Identity;
 using System.Net.Http.Headers;
 
@@ -23,9 +24,20 @@ namespace Niobium.Channel.Identity
             services.Configure<IdentityServiceOptions>(o => { options?.Invoke(o); o.Validate(); });
 
             IHttpClientBuilder httpClientBuilder = services.AddHttpClient<IdentityService>();
+            httpClientBuilder.ConfigurePrimaryHttpMessageHandler((handler, _) =>
+            {
+                if (OperatingSystem.IsBrowser())
+                    return; // Browser redirect handling is configured per exchange request.
+                if (handler is SocketsHttpHandler sockets)
+                    sockets.AllowAutoRedirect = false;
+                else if (handler is HttpClientHandler http)
+                    http.AllowAutoRedirect = false;
+                else
+                    throw new InvalidOperationException("The Identity client requires a redirect-aware primary handler.");
+            });
             if (!testMode)
             {
-                httpClientBuilder.AddStandardResilienceHandler();
+                httpClientBuilder.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
             }
 
             IHttpClientBuilder httpClientBuilder2 = services.AddHttpClient(Constants.PlatformAPIHttpClientName, (sp, httpClient) =>

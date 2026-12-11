@@ -16,6 +16,10 @@ The framework contains identity client/exchange support and token-building primi
 
 ## ID token to access token
 
+The source exchange is being replaced with the breaking RFC 8693 contract
+described in [RFC 8693 exchange](rfc8693-exchange.md). The paragraphs below
+describe the previous published baseline, not the new source wire protocol.
+
 [AccessTokenMiddleware](../Niobium.Platform.Identity/AccessTokenMiddleware.cs) intercepts the configured access-token path, default `/token`. The client [IdentityService](../Niobium.Channel.Identity/IdentityService.cs) sends a GET with the ID token in `Authorization: Bearer <ID-token>`.
 
 The middleware validates the ID token using `IDTokenAudience`, then requires GUID values for `ClaimTypes.Sid` (user) and `ClaimTypes.GroupSid` (tenant). It loads the application's role record, starts with `DefaultRole`, adds stored roles, asks registered `IEntitlementDescriptor` implementations for grants, groups resource claims, and calls `ITokenBuilder`.

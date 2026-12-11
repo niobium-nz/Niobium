@@ -65,16 +65,44 @@ namespace Niobium.Channel.Identity
         public async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, CancellationToken? cancellationToken)
         {
             cancellationToken ??= CancellationToken.None;
-            Uri url = new($"{options.Value.AccessTokenHost}{options.Value.AccessTokenEndpoint}");
-            HttpRequestMessage request = new(HttpMethod.Get, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BearerLoginScheme, idToken);
-            HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
-            AccessTokenResponse result = new() { StatusCode = response.StatusCode };
-            if (TryGetToken(response, out string? token))
+            IdentityServiceOptions configured = options.Value;
+            Uri url = new($"{configured.AccessTokenHost}{configured.AccessTokenEndpoint}");
+            if ((url.Scheme != Uri.UriSchemeHttps && !(url.IsLoopback && url.Scheme == Uri.UriSchemeHttp))
+                || url.UserInfo.Length != 0 || url.Fragment.Length != 0 || url.Query.Length != 0)
+                throw new InvalidOperationException("The token endpoint must be HTTPS without credentials, query or fragment.");
+
+            using HttpRequestMessage request = new(HttpMethod.Post, url)
             {
-                result.Token = token;
+                Content = new FormUrlEncodedContent(TokenExchangeProtocol.CreateParameters(
+                    configured.TokenExchangeClientId ?? configured.App.ToString("D"), idToken, configured.AccessTokenAudience)),
+            };
+            if (OperatingSystem.IsBrowser())
+            {
+                Action<HttpRequestMessage> configure = configured.ConfigureBrowserTokenExchangeRequest
+                    ?? throw new InvalidOperationException("The browser token exchange transport must disable redirects.");
+                configure(request);
             }
 
+            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
+            AccessTokenResponse result = new() { StatusCode = response.StatusCode };
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.Content.Headers.ContentType?.MediaType == "application/json")
+                {
+                    TokenExchangeError? error = await response.Content.ReadFromJsonAsync<TokenExchangeError>(cancellationToken.Value);
+                    result.OAuthError = error?.Error;
+                }
+                return result;
+            }
+
+            TokenExchangeResponse? token = await response.Content.ReadFromJsonAsync<TokenExchangeResponse>(cancellationToken.Value);
+            if (token == null || String.IsNullOrWhiteSpace(token.AccessToken)
+                || token.IssuedTokenType != TokenExchangeProtocol.AccessTokenType
+                || !String.Equals(token.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
+                || token.ExpiresIn <= 0)
+                throw new InvalidDataException("Invalid OAuth token exchange response.");
+
+            result.Token = token.AccessToken;
             return result;
         }
 

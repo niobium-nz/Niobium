@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="../../Niobium.Platform/Niobium.Platform.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Identity/Niobium.Platform.Identity.csproj" />
+    <ProjectReference Include="../../Niobium.Channel.Identity/Niobium.Channel.Identity.csproj" />
   </ItemGroup>
 </Project>
