@@ -9,6 +9,7 @@ The 11 December 2026 authentication redesign has its own [framework exchange/ado
 | Task | Read |
 | --- | --- |
 | Understand package boundaries, host composition and coding conventions | [Architecture and conventions](architecture-and-conventions.md) |
+| Host an ASP.NET Core service in Azure Container Apps or Podman | [Container service defaults, telemetry and probes](container-hosting.md) |
 | Name Azure resources for a service deployment | [Azure naming guide](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md) · [Current DevOps documentation](https://github.com/niobium-nz/Niobium.DevOps/tree/main/docs) |
 | Name model keys or change ID, JSON or Blob-path representations | [Model contracts](model-contracts.md) |
 | Add a domain, entity, repository or conditional write | [Rich domains and data access](domain-data-access.md) |

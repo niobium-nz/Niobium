@@ -1,89 +1,58 @@
 # Niobium.Platform
 
-Niobium.Platform provides foundational infrastructure, utilities, and extension points for building scalable, maintainable .NET business applications. It includes abstractions and helpers for dependency injection, configuration, caching, error handling, analytics, and HTTP operations, making it easier for consumer projects to integrate with modern cloud and serverless platforms.
+Niobium.Platform provides shared ASP.NET Core host composition, OpenTelemetry, health checks, HTTP defaults and application infrastructure. Azure Functions integration lives in the separate `Niobium.Platform.Functions` package.
 
-## What is this project about?
-- Offers extension methods for `IServiceCollection` to register platform services and middleware.
-- Provides abstractions for caching, configuration, and error retrieval.
-- Includes helpers for HTTP request/response handling, analytics (App Insights), and validation.
-- Used as a core dependency by Niobium.* and consumer projects (e.g., Niobium.Invoicing.*) to standardize platform integration and reduce boilerplate.
+## Container service defaults
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET project:
-
-```
-dotnet add package Niobium.Platform
-```
-
-### 2. Register Platform Services
-In your application's startup or DI configuration, use the provided extension methods:
+For an ASP.NET Core service hosted by Azure Container Apps or Podman:
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
 using Niobium.Platform;
 
-var builder = WebApplication.CreateBuilder(args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+builder.AddContainerServiceDefaults(options =>
+{
+    options.ActivitySourceNames.Add("MyApplication");
+    options.MeterNames.Add("MyApplication");
+});
 
-// Register platform services
-builder.Services.AddCodPlatform();
-
-var app = builder.Build();
-// ...
+WebApplication app = builder.Build();
+app.MapContainerHealthEndpoints();
+app.Run();
 ```
 
-### 3. Use Platform Abstractions
-- **Caching:**
-  ```csharp
-  var cache = serviceProvider.GetRequiredService<ICacheStore>();
-  await cache.SetAsync("key", value);
-  ```
-- **Configuration:**
-  ```csharp
-  var config = serviceProvider.GetRequiredService<IConfigurationProvider>();
-  var setting = config["MySetting"];
-  ```
-- **Error Handling:**
-  ```csharp
-  var errorRetriever = serviceProvider.GetRequiredService<IErrorRetriever>();
-  var error = errorRetriever.GetError(404);
-  ```
-- **Analytics:**
-  ```csharp
-  var analytics = serviceProvider.GetRequiredService<IAppInsights>();
-  await analytics.TrackEventAsync("InvoiceCreated");
-  ```
+This opt-in profile registers Aspire-style OpenTelemetry instrumentation, lifecycle readiness, process liveness, HTTP resilience and service discovery. It maps minimal anonymous probes in every environment:
 
-### 4. Middleware and HTTP Helpers
-- Use provided middleware for error handling and context access:
-  ```csharp
-  app.UseMiddleware<ErrorHandlingMiddleware>();
-  app.UseMiddleware<FunctionContextAccessorMiddleware>();
-  ```
-- Use HTTP helpers for proxying, signature issuance, and response formatting.
+| Route | Purpose |
+| --- | --- |
+| `/alive` | Process liveness; only checks tagged `live`. |
+| `/health` | Aggregate readiness including the host lifecycle; HTTP 503 for Degraded or Unhealthy. |
 
-## How Niobium.Platform is Consumed
+`ContainerTelemetryExporter.Auto` selects configured OTLP first, otherwise direct Azure Monitor, otherwise no exporter. Standard OpenTelemetry service/resource environment settings override fallback identity. Additional application activity sources and meters are configurable. The runtime does not provision an Azure telemetry destination or platform probes.
 
-For named or typed HTTP clients, `.ConfigureAutoRedirect(false)` disables redirects
-on the existing transport without replacing its handler or changing retry policy.
-See [HTTP client configuration](../docs/http-clients.md) for shared defaults,
-supported handlers, release requirements and tests.
+Use one host-default profile per host. Ordinary `IServiceCollection.AddPlatform()` and Niobium adapter composition share HTTP-default registration with the container profile, preventing duplicate default resilience pipelines. Existing broader platform modules retain their documented composition/lifetime caveats.
 
-Projects like Niobium.Invoicing.Core reference Niobium.Platform to:
-- Register and use shared infrastructure (caching, config, analytics).
-- Standardize error handling and validation.
-- Simplify HTTP and function middleware integration.
+See [container hosting](../docs/container-hosting.md) for exporter choices, endpoint exposure, ACA/Dapr configuration, compatibility and release requirements. These APIs require a published package containing this source change; a source checkout does not establish consumer availability.
 
-## Contributing
+## Existing composition APIs
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
+`builder.AddServiceDefaults()` provides generic telemetry and health registrations. Its existing `app.MapDefaultEndpoints()` maps health routes only in Development. Those behaviors remain available for existing consumers.
 
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+`builder.AddPlatform()` in the `Niobium.Platform` namespace composes broader ASP.NET Core services such as controllers, OpenAPI and platform infrastructure; `app.UsePlatform()` installs the associated middleware. Inspect the [composition guide](../docs/architecture-and-conventions.md) before adopting its forwarding or authorization assumptions.
+
+Functions hosts use the separate package's entry point and worker middleware. Do not add Functions-worker registration to an ordinary container web host merely to obtain telemetry or health checks.
+
+## HTTP clients and other infrastructure
+
+For a named or typed client, `.ConfigureAutoRedirect(false)` changes redirect policy without replacing its existing primary handler or resilience pipeline. Redirect and retry ownership remain separate; see [HTTP client configuration](../docs/http-clients.md).
+
+The package also supplies application configuration/cache abstractions, error middleware and extension points used by Niobium adapters. Follow the [developer documentation](../docs/README.md) for actual API ownership, identity/resource boundaries and consumer examples.
+
+## Development and release
+
+Use a feature branch and the repository's [PR approval and release handoff](../docs/pr-approval-handoff.md). The platform test project includes HTTP, identity and container-default regression tests. PR CI builds/tests without publishing; verified package publication must precede consumer adoption.
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+MIT; see [LICENSE](LICENSE).
