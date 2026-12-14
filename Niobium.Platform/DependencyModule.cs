@@ -85,11 +85,7 @@ namespace Niobium.Platform
 
             services.AddTransient<ErrorHandlingMiddleware>();
 
-            services.ConfigureHttpClientDefaults(http =>
-            {
-                http.AddStandardResilienceHandler();
-                http.AddServiceDiscovery();
-            });
+            services.AddPlatformHttpClientDefaults();
 
             return services;
         }

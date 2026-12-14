@@ -1,0 +1,21 @@
+{
+  "verificationDateNewZealand": "2026-12-14",
+  "package": "Niobium.Platform",
+  "packageVersion": "5.0.0",
+  "packageRepository": {
+    "type": "git",
+    "commit": "15f1f77b19f4880993d32459e706adbaa0ca22cc"
+  },
+  "host": "isolated ASP.NET Core loopback host",
+  "hostEnvironment": "Production",
+  "apis": [
+    "AddServiceDefaults",
+    "MapDefaultEndpoints"
+  ],
+  "healthStatusCode": 404,
+  "aliveStatusCode": 404,
+  "configuredOtelServiceName": "expected-container-service",
+  "observedServiceName": "unknown-service",
+  "externalProviderCalls": false,
+  "meaning": "Baseline endpoint-helper and resource-identity behavior. Intelliman scaffold already maps its own probes; this does not claim those scaffold probes returned 404."
+}

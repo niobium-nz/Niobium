@@ -32,6 +32,8 @@ Do not create application-specific copies of Table mappers or repository impleme
 
 ## Composition: register services and install middleware
 
+For ordinary ASP.NET Core container hosts, the explicit [container service-default profile](container-hosting.md) composes OpenTelemetry and production probes without Functions-worker registration. The generic `Niobium.Platform` and Functions-specific `Niobium.Platform.Functions` entry points have different responsibilities; select the host profile deliberately and verify the published package before adopting a new API.
+
 `Add...` registration and `Use...` pipeline installation are different operations. Calling `AddIdentity` alone does not cause Functions requests to pass through the identity middleware.
 
 The inspected [Invoicing Program.cs](https://github.com/niobium-nz/Niobium.Invoicing/blob/1d7bd30b848fa0592656e7ca4a9671603252b918/src/Niobium.Invoicing.Server/Program.cs) follows this order:
