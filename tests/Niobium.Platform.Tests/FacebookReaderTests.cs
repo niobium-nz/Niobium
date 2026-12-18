@@ -18,7 +18,7 @@ namespace Niobium.Platform.Tests
         private static readonly object Profile = new { success = true, id = "125", isBusinessPageActive = true, url = Page };
 
         private static object Post(string author = "125", string[]? images = null) =>
-            new { author = new { id = author }, id = "opaque", publishTime = 1744000000, text = "Caption\\n🌿", url = Page + "posts/1", images };
+            new { author = new { id = author }, id = "opaque", publishTime = 1, parent_publication_time = "2025-04-07T12:34:56.123Z", text = "Caption\\n🌿", url = Page + "posts/1", images };
 
         private sealed class Responses(params HttpResponseMessage[] responses) : DelegatingHandler
         {
@@ -72,7 +72,7 @@ namespace Niobium.Platform.Tests
                     Post("666", ["https://invalid.example"]), new { id = "125_1" },
                     new { author = new { id = "125" }, isPublished = false },
                     new { author = new { id = "125" }, isDraft = true },
-                    new { author = new { id = "125" }, publishTime = 253402300799L, id = "future", url = Page },
+                    new { author = new { id = "125" }, parent_publication_time = "9999-01-01T00:00:00Z", id = "future", url = Page },
                     Post(images: [First, Second, First]) } }),
                 Photo("image/jpeg", [255, 216, 255, 5]), Photo("image/png", [137, 80, 78, 71, 13, 10, 26, 10, 4]),
                 Json(new { success = true, posts = new[] { Post() } }));
@@ -84,7 +84,7 @@ namespace Niobium.Platform.Tests
             Assert.IsTrue(stream.Current.HasMore);
             FacebookPublication post = stream.Current.Posts.Single();
             Assert.AreEqual("Caption\\n🌿", post.Text);
-            Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1744000000), post.PublishedAt);
+            Assert.AreEqual(DateTimeOffset.Parse("2025-04-07T12:34:56.123Z"), post.PublishedAt);
             Assert.AreEqual("opaque", post.Id);
             Assert.AreEqual(Page + "posts/1", post.Permalink);
             Assert.IsFalse(post.UnsupportedMedia);
@@ -115,6 +115,35 @@ namespace Niobium.Platform.Tests
             FacebookPostBatch first = await reader.ReadAsync("125").FirstAsync();
             Assert.AreEqual("125", first.PageId);
             Assert.AreEqual(responses.Requests[1], responses.Requests[4]);
+        }
+
+        [TestMethod]
+        public async Task MissingParentTimesAreReportedAndNeverInferredFromMedia()
+        {
+            var author = new { id = "125" };
+            object[] posts = [
+                new { author, id = "1", publishTime = 123, url = Page },
+                new { author, id = "2", publishTime = 456, parent_publication_time = (string?)null, url = Page },
+                Post()];
+            Responses responses = new(Json(Profile), Json(new { success = true, posts }));
+            await using ServiceProvider host = Host(responses);
+            IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+            FacebookPostBatch batch = await reader.ReadAsync(Page).FirstAsync();
+            Assert.AreEqual(2, batch.UnverifiedTimes);
+            Assert.AreEqual("opaque", batch.Posts.Single().Id);
+        }
+
+        [TestMethod]
+        [DataRow("2025-04-07T00:00:00")]
+        [DataRow("2025-04-07T00:00:00+12:00")]
+        [DataRow("not-a-timestampZ")]
+        public async Task InvalidParentTimesFailClosed(string value)
+        {
+            var post = new { author = new { id = "125" }, id = "1", parent_publication_time = value, url = Page };
+            Responses responses = new(Json(Profile), Json(new { success = true, posts = new[] { post } }));
+            await using ServiceProvider host = Host(responses);
+            IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+            await Assert.ThrowsAsync<FacebookReadException>(async () => await reader.ReadAsync(Page).FirstAsync());
         }
 
         [TestMethod]
@@ -202,13 +231,38 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public async Task MixedAlbumsKeepOriginalPhotosButExcludeThumbnailsAndPreviews()
+        {
+            var post = new
+            {
+                author = new { id = "125" }, id = "mixed", parent_publication_time = "2025-04-07T12:34:56Z", url = Page,
+                videoDetails = new { thumbnailUrl = "https://photos.fbcdn.net/poster?v=1" },
+                link_attachment = new { image_url = "https://photos.fbcdn.net/link" },
+                images = new[] { First, "https://photos.fbcdn.net/poster?v=2", "https://photos.fbcdn.net/link", Second }
+            };
+            Responses responses = new(Json(Profile), Json(new { success = true, posts = new[] { post } }),
+                Photo("image/jpeg", [255, 216, 255, 1]), Photo("image/jpeg", [255, 216, 255, 2]));
+            await using ServiceProvider host = Host(responses);
+            IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+            FacebookPublication item = (await reader.ReadAsync(Page).FirstAsync()).Posts.Single();
+            Assert.IsTrue(item.UnsupportedMedia);
+            Assert.HasCount(2, item.Photos);
+            foreach (FacebookPhoto photo in item.Photos)
+            {
+                await reader.DownloadAsync(photo);
+            }
+            Assert.AreEqual(First, responses.Requests[2].AbsoluteUri);
+            Assert.AreEqual(Second, responses.Requests[3].AbsoluteUri);
+        }
+
+        [TestMethod]
         public async Task PreviewAttachmentsAndUnsupportedImageBytesAreExplicit()
         {
             var fields = new { id = "125" };
             object[] posts = [
-                new { author = fields, id = "1", publishTime = 1, url = Page, link_attachment = new { url = Page }, image = First },
-                new { author = fields, id = "2", publishTime = 2, url = Page, videoDetails = new { src = "v" }, image = First },
-                new { author = fields, id = "3", publishTime = 3, url = Page, image = First }];
+                new { author = fields, id = "1", parent_publication_time = "2025-04-07T12:34:56+00:00", url = Page, link_attachment = new { url = Page }, image = First },
+                new { author = fields, id = "2", parent_publication_time = "2025-04-07T12:34:56+00:00", url = Page, videoDetails = new { src = "v" }, image = First },
+                new { author = fields, id = "3", parent_publication_time = "2025-04-07T12:34:56+00:00", url = Page, image = First }];
             Responses responses = new(Json(Profile), Json(new { success = true, posts }), Photo("image/jpeg", [1, 2, 3, 4]));
             await using ServiceProvider host = Host(responses);
             IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();

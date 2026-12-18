@@ -57,6 +57,7 @@ namespace Niobium.Facebook.ScrapeCreators
                 throw new FacebookReadException(FacebookReadFailure.Pagination);
             }
 
+            int unverified = 0;
             List<FacebookPublication> results = [];
             foreach (JsonElement post in posts.EnumerateArray())
             {
@@ -69,26 +70,38 @@ namespace Niobium.Facebook.ScrapeCreators
 
                 string? id = post.Text("id");
                 string? link = post.Text("url");
-                JsonElement timestamp = post.Field("publishTime");
                 if (string.IsNullOrWhiteSpace(id) || !PublicLink(link)
-                    || timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out long seconds)
-                    || seconds <= 0 || seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
                     || post.Field("text").ValueKind is not (JsonValueKind.String or JsonValueKind.Null or JsonValueKind.Undefined))
                 {
                     throw new FacebookReadException(FacebookReadFailure.Response);
                 }
 
-                if (seconds > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                // publishTime can describe a shared original or its media.
+                JsonElement timestamp = post.Field("parent_publication_time");
+                if (timestamp.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                {
+                    unverified++;
+                    continue;
+                }
+
+                string? iso = post.Text("parent_publication_time");
+                if (iso == null || !(iso.EndsWith('Z') || iso.EndsWith("+00:00", StringComparison.Ordinal))
+                    || !timestamp.TryGetDateTimeOffset(out DateTimeOffset published) || published <= DateTimeOffset.UnixEpoch)
+                {
+                    throw new FacebookReadException(FacebookReadFailure.Response);
+                }
+
+                if (published > DateTimeOffset.UtcNow)
                 {
                     continue;
                 }
 
                 (IReadOnlyList<FacebookPhoto> photos, bool unsupported) = Attachments(post);
-                results.Add(new FacebookPublication(id, DateTimeOffset.FromUnixTimeSeconds(seconds),
+                results.Add(new FacebookPublication(id, published,
                     link!, post.Text("text") ?? "", photos, unsupported));
             }
 
-            return (new FacebookPostBatch(pageId, results.AsReadOnly(), cursor != null), cursor);
+            return (new FacebookPostBatch(pageId, results.AsReadOnly(), cursor != null, unverified), cursor);
         }
 
         private static bool PublicLink(string? link) =>
@@ -113,11 +126,9 @@ namespace Niobium.Facebook.ScrapeCreators
                 JsonValueKind.Object => link.EnumerateObject().Any(),
                 _ => true
             };
-            if (mixed || linked)
-            {
-                return ([], true);
-            }
-
+            // Only the explicit album can supply originals on a mixed post.
+            // The scalar image field can be a preview or a video thumbnail.
+            bool unsupported = mixed || linked;
             List<FacebookPhoto> photos = [];
             HashSet<string> unique = new(StringComparer.Ordinal);
             JsonElement images = post.Field("images");
@@ -134,16 +145,21 @@ namespace Niobium.Facebook.ScrapeCreators
             }
 
             JsonElement single = post.Field("image");
-            if (photos.Count == 0 && single.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            if (!unsupported && photos.Count == 0 && single.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
             {
                 Add(single);
             }
 
-            return (photos.AsReadOnly(), false);
+            return (photos.AsReadOnly(), unsupported);
 
             void Add(JsonElement image)
             {
                 string? url = image.ValueKind == JsonValueKind.String ? image.GetString() : null;
+                if (IsPreview(url, video.Text("thumbnailUrl")) || IsPreview(url, link.Text("image_url")))
+                {
+                    return;
+                }
+
                 if (url is null || url.Length > 8192 || url.Any(char.IsWhiteSpace)
                     || !Uri.TryCreate(url, UriKind.Absolute, out Uri? address)
                     || address.Scheme != Uri.UriSchemeHttps || !address.IsDefaultPort
@@ -153,12 +169,18 @@ namespace Niobium.Facebook.ScrapeCreators
                     throw new FacebookReadException(FacebookReadFailure.Media);
                 }
 
-                if (unique.Add(url))
+                bool original = unique.Add(url);
+                if (original)
                 {
                     photos.Add(new FacebookPhoto(address));
                 }
             }
         }
+
+        private static bool IsPreview(string? url, string? preview) =>
+            Uri.TryCreate(preview, UriKind.Absolute, out Uri? thumbnail)
+            && Uri.TryCreate(url, UriKind.Absolute, out Uri? photo)
+            && thumbnail.GetLeftPart(UriPartial.Path) == photo.GetLeftPart(UriPartial.Path);
 
         private static JsonElement Field(this JsonElement obj, string name) =>
             obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out JsonElement field) ? field : default;

@@ -27,9 +27,13 @@ namespace Niobium.Facebook.ScrapeCreators
 
                 JsonElement response = await ReadJsonAsync(path, cancellationToken);
                 (FacebookPostBatch batch, cursor) = PageResponse.Read(response, id);
-                if (cursor != null && !seen.Add(cursor))
+                if (cursor != null)
                 {
-                    throw new FacebookReadException(FacebookReadFailure.Pagination);
+                    bool advanced = seen.Add(cursor);
+                    if (!advanced)
+                    {
+                        throw new FacebookReadException(FacebookReadFailure.Pagination);
+                    }
                 }
 
                 yield return batch;

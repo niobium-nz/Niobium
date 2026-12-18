@@ -9,11 +9,13 @@ namespace Niobium.Facebook
         Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default);
     }
 
-    public sealed class FacebookPostBatch(string pageId, IReadOnlyList<FacebookPublication> posts, bool hasMore)
+    public sealed class FacebookPostBatch(string pageId, IReadOnlyList<FacebookPublication> posts, bool hasMore,
+        int unverifiedTimes = 0)
     {
         public string PageId { get; } = pageId;
         public IReadOnlyList<FacebookPublication> Posts { get; } = posts;
         public bool HasMore { get; } = hasMore;
+        public int UnverifiedTimes { get; } = unverifiedTimes;
     }
 
     public sealed class FacebookPublication(string id, DateTimeOffset publishedAt, string permalink, string text,
