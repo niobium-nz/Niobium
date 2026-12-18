@@ -1,0 +1,33 @@
+# Niobium.WhatsApp.Waha
+
+These .NET 10 clients target the local WAHA Core 2026.11.1 NOWEB `default` session. The reader and sender each use their own process, API key, authentication volume and runtime ownership guard. The adapter never reads or copies session files.
+
+## Register the role owned by the host
+
+```csharp
+using Niobium.WhatsApp.Waha;
+
+// Reader host
+services.AddWahaReader(readerSecret, port: 3000);
+
+// In the separate sender host
+services.AddWahaSender(senderSecret, port: 3000);
+```
+
+Supply the raw API key from private runtime configuration. Keep WAHA beside its client in the same trusted network namespace. The HTTP client talks only to IPv4 loopback. Keep all WAHA ports private. Do not register a reader or mount its credentials when no reader is enabled.
+
+## Session control
+
+Inject `IWahaReader` or `IWahaSender`. Each exposes `IWahaSession` operations. Call `VerifyRuntimeAsync` before enabling a role. The host owns the lifetime of the runtime and must enforce exclusive ownership, including during restart and replacement.
+
+- Use `GetStatusAsync` to distinguish a missing session, temporary unavailability, startup, QR required, working, stopped and failed states. A missing response alone cannot authorize replacement or pairing.
+- Only a deliberately authorized first setup may call `CreateStoppedAsync`. This creates the default session with the NOWEB history store disabled. `StartAsync` and `StopAsync` request the corresponding [WAHA transition](https://waha.devlike.pro/docs/how-to/sessions/). Check status for the result. No method deletes an existing session or automatically starts one.
+- `GetQrPngAsync` requires the scan state. Restrict QR access to the owning operator and use non-cacheable responses. Never log the image or keep a copy.
+
+## Group traffic
+
+Pass a bounded incoming event and the configured source group to `IWahaReader.ReadMessage`. It accepts incoming text and ordinary JPEG or PNG events for that group. Unrelated and unsupported events return null. Keep the same reader instance for `DownloadImageAsync`. The adapter reconstructs a local path from the checked message key and refuses other origins, file names or readers. Protect event transport separately. The host must verify image contents before storage. The client checks MIME type, signature and an 8 MiB limit.
+
+After checking the allowed destination, session ownership and readiness, call `IWahaSender.SendTextAsync` or `SendImageAsync`. Images use inline base64 and the supplied caption. A send requires a provider key identifying the expected group, the sending account's action and a nonempty message ID. Recipient delivery still needs independent evidence.
+
+The clients disable redirects, cookies, proxies, standard HTTP resilience handlers and factory request logging. Keep tracing, network diagnostics, vendor logs and application logs free of keys, URLs containing message identifiers, QR data, bodies and group details. A failed or cancelled operation can have an uncertain outcome. Reconcile a write before deciding whether any new action is authorized.
