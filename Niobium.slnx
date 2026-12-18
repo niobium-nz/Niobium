@@ -27,6 +27,7 @@
   <Project Path="Niobium.Finance/Niobium.Finance.csproj" />
   <Project Path="Niobium.Helper/Niobium.Helper.csproj" />
   <Project Path="Niobium.Identity/Niobium.Identity.csproj" />
+  <Project Path="Niobium.Messaging.Dapr/Niobium.Messaging.Dapr.csproj" />
   <Project Path="Niobium.Messaging.ServiceBus/Niobium.Messaging.ServiceBus.csproj" />
   <Project Path="Niobium.Messaging/Niobium.Messaging.csproj" />
   <Project Path="Niobium.Platform.Blob/Niobium.Platform.Blob.csproj" />

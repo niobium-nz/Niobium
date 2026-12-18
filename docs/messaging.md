@@ -12,6 +12,12 @@ The per-type registration constructs a fresh options object. Do not assume an om
 
 **Development mode can mean no delivery.** The platform host overload passes development detection into `testMode`. [DevelopmentMessagingBroker](../Niobium.Messaging/DevelopmentMessagingBroker.cs) logs enqueued messages and returns empty dequeue/peek results; it is not a durable in-memory queue. Its full serialized-message logging also deserves a sensitive-data review. Verify that a test exercises the real transport before treating successful enqueue as evidence of Service Bus delivery.
 
+## Dapr HTTP queues
+
+Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. Existing Service Bus brokers are unchanged.
+
+The queue name defaults to the lowercase contract name. The local subscription names its own component, while the event carries the publisher's component. Restrict queue writers to trusted producers. Check business authorization in the handler. Preserve a stable application ID separately from Dapr's event ID and reconcile ambiguous writes before any new attempt. See the [contract tests](../tests/Niobium.Platform.Tests/DaprQueueTests.cs) for routing, redirects, lost acknowledgements and failure outcomes.
+
 ## Queue names and message shape
 
 [ServiceBusQueueBroker<T>](../Niobium.Messaging.ServiceBus/ServiceBusQueueBroker.cs) derives a queue name from the lowercase CLR type name. Generic types use the lowercase name without the backtick, followed by lowercase argument names separated by hyphens. A per-type options object changes the namespace, not this naming rule.
