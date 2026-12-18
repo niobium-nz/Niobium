@@ -118,6 +118,34 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        [DataRow("permalink.php?story_fbid=123&id=125", true)]
+        [DataRow("story.php?id=125&story_fbid=pfbid123", true)]
+        [DataRow("photo/?fbid=123", true)]
+        [DataRow("photo.php?fbid=123", true)]
+        [DataRow("permalink.php?story_fbid=123&id=125&access_token=secret", false)]
+        [DataRow("permalink.php?id=125&id=123", false)]
+        [DataRow("photo/?fbid=123&fbid=321", false)]
+        [DataRow("photo/?fbid=123%26token%3Dsecret", false)]
+        [DataRow("posts/123?token=secret", false)]
+        public async Task PermalinksAcceptOnlyPublicationIdentifiers(string path, bool accepted)
+        {
+            string url = "https://www.facebook.com/" + path;
+            var post = new { author = new { id = "125" }, id = "1", parent_publication_time = "2025-04-07T12:34:56Z", url };
+            Responses responses = new(Json(Profile), Json(new { success = true, posts = new[] { post } }));
+            await using ServiceProvider host = Host(responses);
+            IFacebookPageReader reader = host.GetRequiredService<IFacebookPageReader>();
+            if (accepted)
+            {
+                FacebookPostBatch batch = await reader.ReadAsync(Page).FirstAsync();
+                Assert.AreEqual(url, batch.Posts.Single().Permalink);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<FacebookReadException>(async () => await reader.ReadAsync(Page).FirstAsync());
+            }
+        }
+
+        [TestMethod]
         public async Task MissingParentTimesAreReportedAndNeverInferredFromMedia()
         {
             var author = new { id = "125" };

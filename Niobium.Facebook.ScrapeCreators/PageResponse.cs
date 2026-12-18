@@ -107,7 +107,12 @@ namespace Niobium.Facebook.ScrapeCreators
         private static bool PublicLink(string? link) =>
             Uri.TryCreate(link, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps
             && uri.IdnHost == "www.facebook.com" && uri.IsDefaultPort && uri.UserInfo.Length == 0
-            && uri.Fragment.Length == 0 && uri.Query.Length == 0;
+            && uri.Fragment.Length == 0 && (uri.Query.Length == 0 || PublicationQuery().IsMatch(uri.PathAndQuery));
+
+        // Query identifiers are part of these public links. Only complete, unambiguous
+        // sets of literal IDs are accepted, in either order for the two-key forms.
+        [GeneratedRegex(@"\A/(?:(?:permalink|story)\.php\?(?:story_fbid=[a-zA-Z0-9]+&id=[0-9]+|id=[0-9]+&story_fbid=[a-zA-Z0-9]+)|photo(?:\.php|/?)\?fbid=[0-9]+)\z")]
+        private static partial Regex PublicationQuery();
 
         private static (IReadOnlyList<FacebookPhoto>, bool) Attachments(JsonElement post)
         {
