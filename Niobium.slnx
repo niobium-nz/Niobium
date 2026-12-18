@@ -23,6 +23,7 @@
   <Project Path="Niobium.Device.IoTHub/Niobium.Device.IoTHub.csproj" />
   <Project Path="Niobium.Device/Niobium.Device.csproj" />
   <Project Path="Niobium.File.Blob/Niobium.File.Blob.csproj" />
+  <Project Path="Niobium.Facebook.ScrapeCreators/Niobium.Facebook.ScrapeCreators.csproj" />
   <Project Path="Niobium.File/Niobium.File.csproj" />
   <Project Path="Niobium.Finance/Niobium.Finance.csproj" />
   <Project Path="Niobium.Helper/Niobium.Helper.csproj" />

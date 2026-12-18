@@ -69,6 +69,10 @@ selected by its dependency graph. That release requires its own approved PR.
 
 The [NOWEB adapter](../Niobium.WhatsApp.Waha/README.md) registers distinct loopback clients for the reader and sender. It uses the shared redirect policy and removes the standard resilience handler for those clients. The host owns authentication storage and session lifetime. The sender must validate the destination before each submission and reconcile uncertain outcomes. [Loopback tests](../tests/Niobium.Platform.Tests/WahaClientTests.cs) exercise separate keys and ports, private QR responses, media validation and failed submissions.
 
+## Public Facebook Pages
+
+The [ScrapeCreators reader](../Niobium.Facebook.ScrapeCreators/README.md) sends its API key only to the fixed Page service. A request for a photo uses the validated CDN location without that header. The reader disables redirects, automatic resilience retries, cookies and factory request logging. The host owns polling limits and telemetry filters. The [transport tests](../tests/Niobium.Platform.Tests/FacebookReaderTests.cs) use synthetic responses and no external network.
+
 ## Verification
 
 `tests/Niobium.Platform.Tests` exercises both supported transports, preservation of
