@@ -65,6 +65,10 @@ The framework PR workflow builds and tests without publication. Merging framewor
 source changes triggers the existing publish workflow, including dependent packages
 selected by its dependency graph. That release requires its own approved PR.
 
+## Private WAHA clients
+
+The [NOWEB adapter](../Niobium.WhatsApp.Waha/README.md) registers distinct loopback clients for the reader and sender. It uses the shared redirect policy and removes the standard resilience handler for those clients. The host owns authentication storage and session lifetime. The sender must validate the destination before each submission and reconcile uncertain outcomes. [Loopback tests](../tests/Niobium.Platform.Tests/WahaClientTests.cs) exercise separate keys and ports, private QR responses, media validation and failed submissions.
+
 ## Verification
 
 `tests/Niobium.Platform.Tests` exercises both supported transports, preservation of
