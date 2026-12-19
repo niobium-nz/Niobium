@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -84,6 +85,67 @@ namespace Niobium.Platform.Tests
             Assert.Throws<InvalidOperationException>(() => services.AddWahaSender("other"));
             Assert.Throws<ArgumentException>(() => new ServiceCollection().AddWahaSender("key\nvalue"));
             Assert.Throws<ArgumentOutOfRangeException>(() => new ServiceCollection().AddWahaReader(ReaderKey, 0));
+        }
+
+        [TestMethod]
+        [DataRow("start", false)]
+        [DataRow("stop", false)]
+        [DataRow("start", true)]
+        [DataRow("stop", true)]
+        public async Task LostTransitionResponseDoesNotRepeatTheWireRequest(string operation, bool sender)
+        {
+            // Count actual HTTP requests below any delegating handlers. Close cleanly
+            // after receiving each empty POST, before sending a single response byte.
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            ServiceCollection services = new();
+            services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
+            if (sender)
+            {
+                services.ConfigureHttpClientDefaults(http =>
+                    http.ConfigureHttpClient(client => client.DefaultRequestHeaders.ExpectContinue = true));
+            }
+            services.AddWahaReader(ReaderKey, port).AddWahaSender(SenderKey, port);
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            IWahaSession client = sender ? provider.GetRequiredService<IWahaSender>() : provider.GetRequiredService<IWahaReader>();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var done = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            List<(string Path, bool Empty, bool Expect)> requests = [];
+
+            async Task ReceiveAsync()
+            {
+                while (!done.IsCancellationRequested)
+                {
+                    using TcpClient peer = await listener.AcceptTcpClientAsync(done.Token);
+                    using var input = new StreamReader(peer.GetStream(), Encoding.ASCII);
+                    string? line = await input.ReadLineAsync(done.Token);
+                    Assert.IsNotNull(line);
+                    bool empty = false;
+                    bool expect = false;
+                    while (await input.ReadLineAsync(done.Token) is { Length: > 0 } header)
+                    {
+                        empty |= header.Equals("Content-Length: 0", StringComparison.OrdinalIgnoreCase);
+                        expect |= header.StartsWith("Expect:", StringComparison.OrdinalIgnoreCase);
+                    }
+                    requests.Add((line, empty, expect));
+                }
+            }
+
+            Task receive = ReceiveAsync();
+            try
+            {
+                await Assert.ThrowsExactlyAsync<WahaException>(() =>
+                    operation == "start" ? client.StartAsync(deadline.Token) : client.StopAsync(deadline.Token));
+            }
+            finally
+            {
+                await done.CancelAsync();
+                try { await receive; }
+                catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { }
+            }
+            Assert.HasCount(1, requests);
+            Assert.AreEqual(($"POST /api/sessions/default/{operation} HTTP/1.1", true, false), requests.Single());
         }
 
         [TestMethod]

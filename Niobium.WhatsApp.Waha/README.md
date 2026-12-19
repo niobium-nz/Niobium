@@ -24,6 +24,8 @@ Inject `IWahaReader` or `IWahaSender`. Each exposes `IWahaSession` operations. C
 - Only a deliberately authorized first setup may call `CreateStoppedAsync`. This creates the default session with the NOWEB history store disabled. `StartAsync` and `StopAsync` request the corresponding [WAHA transition](https://waha.devlike.pro/docs/how-to/sessions/). Check status for the result. No method deletes an existing session or automatically starts one.
 - `GetQrPngAsync` requires the scan state. Restrict QR access to the owning operator and use non-cacheable responses. Never log the image or keep a copy.
 
+Start and stop send an explicit zero-length body and disable the 100-continue handshake. If the connection closes without a response, the transition may already have happened. Read status and reconcile before any further action. Do not repeat the transition on a missing response.
+
 ## Group traffic
 
 Pass a bounded incoming event and the configured source group to `IWahaReader.ReadMessage`. It accepts incoming text and ordinary JPEG or PNG events for that group. Unrelated and unsupported events return null. Keep the same reader instance for `DownloadImageAsync`. The adapter reconstructs a local path from the checked message key and refuses other origins, file names or readers. Protect event transport separately. The host must verify image contents before storage. The client checks MIME type, signature and an 8 MiB limit.

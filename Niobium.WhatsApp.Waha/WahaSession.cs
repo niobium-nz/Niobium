@@ -79,7 +79,10 @@ namespace Niobium.WhatsApp.Waha
 
         private async Task TransitionAsync(string operation, CancellationToken token)
         {
-            Response result = await RequestAsync(HttpMethod.Post, $"{Session}/{operation}", null, "application/json", JsonLimit, token);
+            // A null body lets the HTTP/1.1 transport retry after a lost response.
+            // Keep the wire body empty while marking the request as submitted.
+            Response result = await RequestAsync(HttpMethod.Post, $"{Session}/{operation}",
+                new ByteArrayContent([]), "application/json", JsonLimit, token);
             result.EnsureSuccess();
         }
 

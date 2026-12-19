@@ -58,7 +58,13 @@ namespace Niobium.WhatsApp.Waha
                         handlers.Remove(retry);
                     }
                 })
-                .AddTypedClient(client => create(client, apiKey));
+                .AddTypedClient(client =>
+                {
+                    // Apply after shared defaults. A POST waiting for 100 Continue
+                    // can be replayed if the peer closes without a response.
+                    client.DefaultRequestHeaders.ExpectContinue = false;
+                    return create(client, apiKey);
+                });
             return services;
         }
     }
