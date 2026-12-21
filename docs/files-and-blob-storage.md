@@ -35,7 +35,9 @@ The default Blob grant is container-scoped. A requested row/id is not used as a 
 
 ## Read, create and overwrite semantics
 
-`GetAsync` checks existence, downloads the blob, copies it into a `MemoryStream`, rewinds the stream and returns it. A missing blob returns null. The caller owns the returned stream. The current adapter buffers the whole content in memory; it is not a zero-copy streaming API or an application-level size limiter.
+`GetAsync` buffers a blob and returns a rewound stream owned by the caller. A missing blob returns null. The default still buffers the whole blob without a size limit.
+
+Configure a positive `StorageBlobOptions.MaximumDownloadBytes` to opt into a per-host limit. This mode replaces the existence check with a properties read, rejects a blob larger than the limit before requesting its body, and downloads only the version it inspected using an ETag condition. It allocates one result buffer bounded by the configured limit and rejects a changed or incomplete response rather than returning partial bytes. The limit is per read and does not cap simultaneous reads. It changes no credentials or path conventions, and it does not replace application content validation.
 
 [`IFileService.GetAsync`, `ListAsync`, `PutAsync` and `DeleteAsync`](../Niobium.File/IFileService.cs) all default `createIfNotExist` to true. With that flag enabled, `CloudBlobRepository.GetBlobContainerAsync` calls `CreateIfNotExistsAsync` before the intended blob operation. This is not limited to reads or uploads.
 
@@ -64,7 +66,7 @@ using StreamReader reader = new(content);
 string template = await reader.ReadToEndAsync(cancellationToken);
 ```
 
-This fragment illustrates ownership and options, not a complete host or a compiled sample project. It does not introduce a download-size limit; applications handling untrusted/large files need a deliberate limit and an adapter/API capable of enforcing it before exhausting memory.
+This fragment illustrates ownership and options, not a complete host or a compiled sample project. Set the optional adapter limit when registering or configuring the host before using this pattern for bounded content.
 
 `PutAsync` rewinds seekable input streams. Its default `replaceIfExist` is false; opt into overwrite intentionally. Upload and tag assignment are separate calls, so upload can succeed before tagging fails. `DeleteAsync` iterates filenames rather than providing an all-or-nothing multi-file transaction. `TagAsync` checks existence before setting nonempty tags. Concurrent modification and partial completion remain application concerns.
 

@@ -1,11 +1,12 @@
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
 
 namespace Niobium.File.Blob
 {
-    internal sealed class CloudBlobRepository(AzureBlobClientFactory clientFactory) : IFileService
+    internal sealed class CloudBlobRepository(AzureBlobClientFactory clientFactory, IOptions<StorageBlobOptions> options) : IFileService
     {
         public async IAsyncEnumerable<string> GetPartitionsAsync(string? prefix = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
@@ -29,6 +30,12 @@ namespace Niobium.File.Blob
 
         public async Task<Stream?> GetAsync(string partition, string filename, bool createIfNotExist = true, CancellationToken cancellationToken = default)
         {
+            int? maximum = options.Value.MaximumDownloadBytes;
+            if (maximum is <= 0)
+            {
+                throw new InvalidOperationException("MaximumDownloadBytes must be positive when configured.");
+            }
+
             if (!filename.StartsWith('/'))
             {
                 filename = $"/{filename}";
@@ -42,6 +49,11 @@ namespace Niobium.File.Blob
 
             BlobContainerClient container = await GetBlobContainerAsync(permission, partition, createIfNotExist, cancellationToken);
             BlobClient blob = container.GetBlobClient(filename);
+            if (maximum is int limit)
+            {
+                return await BoundedBlobDownload.ReadAsync(blob, limit, cancellationToken);
+            }
+
             Response<bool> exist = await blob.ExistsAsync(cancellationToken);
             if (!exist.Value)
             {

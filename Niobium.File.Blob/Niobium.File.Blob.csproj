@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="Niobium.Platform.Tests" />
   </ItemGroup>
 
   <PropertyGroup>
