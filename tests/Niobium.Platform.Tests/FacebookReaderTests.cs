@@ -175,11 +175,33 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
-        public async Task ProfileIdentityAndActiveAccessAreRequired()
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task PublicPageDoesNotRequireAnActiveBusinessProfile(bool explicitPublic)
+        {
+            object profile = explicitPublic
+                ? new { success = true, id = "125", url = Page, isBusinessPageActive = false, isPrivate = false }
+                : new { success = true, id = "125", url = Page, isBusinessPageActive = false };
+            Responses responses = new(Json(profile), Json(new { success = true,
+                posts = new[] { Post("666"), Post(images: [First]) } }));
+            await using ServiceProvider host = Host(responses);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            FacebookPostBatch batch = await reader.ReadAsync(explicitPublic ? "125" : Page).FirstAsync();
+            Assert.AreEqual("125", batch.PageId);
+            Assert.HasCount(1, batch.Posts);
+            Assert.AreEqual("opaque", batch.Posts.Single().Id);
+            Assert.HasCount(1, batch.Posts.Single().Photos);
+            Assert.HasCount(2, responses.Requests);
+        }
+
+        [TestMethod]
+        public async Task ProfileIdentityAndPublicAccessAreRequired()
         {
             foreach (object profile in new object[] {
                 new { success = true, id = "125", url = Page, isPrivate = true, isBusinessPageActive = true },
-                new { success = true, id = "125", url = Page, isBusinessPageActive = false },
+                new { success = true, id = "125", url = Page, isPrivate = true, isBusinessPageActive = false },
+                new { success = true, id = "125", url = Page, isPrivate = "false" },
+                new { success = true, id = "125", url = Page, isPrivate = (bool?)null },
                 new { success = true, id = "125", url = Page + "different", isBusinessPageActive = true },
                 new { success = true, id = "bad", url = Page, isBusinessPageActive = true },
                 new { success = false } })

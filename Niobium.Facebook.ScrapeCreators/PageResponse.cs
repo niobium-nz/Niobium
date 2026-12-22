@@ -30,9 +30,10 @@ namespace Niobium.Facebook.ScrapeCreators
             bool matches = Numeric().IsMatch(configured)
                 ? id == configured
                 : canonical.TrimEnd('/').Equals(url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+            // Profile business status is not visibility. The public-profile endpoint
+            // can succeed for a public Page whose business flag is false.
             if (!matches || !Numeric().IsMatch(id) || !PageUrl().IsMatch(canonical)
                 || profile.Field("success").ValueKind != JsonValueKind.True
-                || profile.Field("isBusinessPageActive").ValueKind != JsonValueKind.True
                 || profile.Field("isPrivate").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.False))
             {
                 throw new FacebookReadException(FacebookReadFailure.Access);
