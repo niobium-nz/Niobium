@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
-using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
+using System.Text;
 using Microsoft.IdentityModel.JsonWebTokens;
 using System.Net.Http.Headers;
 using Niobium.Identity;
@@ -13,8 +14,17 @@ namespace Niobium.Platform.Identity
         Lazy<IEnumerable<IEntitlementDescriptor>> descriptors,
         ITokenBuilder tokenBuilder,
         PrincipalParser principalParser,
-        IOptions<IdentityServiceOptions> options) : IMiddleware
+        IOptions<IdentityServiceOptions> options,
+        Lazy<IEnumerable<ITokenExchangeEligibility>> eligibility) : IMiddleware
     {
+        private const int MaximumBodyBytes = 65536;
+
+        private static readonly HashSet<string> OwnershipFields = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "biller", "billerId", "tenant", "tenantId", "managementGroup", "managementGroupId",
+            "subject", "userId", "appId", "application", "applicationId",
+        };
+
         public async Task InvokeAsync(HttpContext context, RequestDelegate next)
         {
             HttpRequest req = context.Request;
@@ -33,9 +43,10 @@ namespace Niobium.Platform.Identity
                 await ErrorAsync(context, "invalid_request", StatusCodes.Status405MethodNotAllowed);
                 return;
             }
-            if (req.Query.Count != 0 || req.ContentLength is > 65536
+            if (req.Query.Count != 0 || req.ContentLength is > MaximumBodyBytes
                 || !MediaTypeHeaderValue.TryParse(req.ContentType, out MediaTypeHeaderValue? mediaType)
-                || !String.Equals(mediaType.MediaType, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+                || !String.Equals(mediaType.MediaType, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
+                || (!String.IsNullOrEmpty(mediaType.CharSet) && !String.Equals(mediaType.CharSet.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase)))
             {
                 await ErrorAsync(context, "invalid_request");
                 return;
@@ -50,19 +61,19 @@ namespace Niobium.Platform.Identity
             IFormCollection form;
             try
             {
-                form = await req.ReadFormAsync(new FormOptions { ValueCountLimit = 16, KeyLengthLimit = 128, ValueLengthLimit = 65536 }, context.RequestAborted);
+                form = await ReadBoundedFormAsync(req, context.RequestAborted);
             }
-            catch (InvalidDataException)
-            {
-                await ErrorAsync(context, "invalid_request");
-                return;
-            }
-            catch (BadHttpRequestException)
+            catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or IOException or DecoderFallbackException)
             {
                 await ErrorAsync(context, "invalid_request");
                 return;
             }
 
+            if (form.Keys.Any(OwnershipFields.Contains))
+            {
+                await ErrorAsync(context, "invalid_request");
+                return;
+            }
             if (!TokenExchangeRequest.TryParse(form, out TokenExchangeRequest? request, out string error))
             {
                 await ErrorAsync(context, error);
@@ -76,8 +87,9 @@ namespace Niobium.Platform.Identity
                 await ErrorAsync(context, "invalid_client");
                 return;
             }
-            if (!TokenExchangeProtocol.IsResourceIdentifier(configured.AccessTokenAudience)
-                || !String.Equals(request.Resource, configured.AccessTokenAudience, StringComparison.Ordinal))
+            string resource = configured.TokenExchangeResource ?? configured.AccessTokenAudience;
+            if (!TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
+                || !String.Equals(request.Resource, resource, StringComparison.Ordinal))
             {
                 await ErrorAsync(context, "invalid_target");
                 return;
@@ -90,10 +102,18 @@ namespace Niobium.Platform.Identity
                 return;
             }
 
+            string? applicationAudience = ResolveApplication(configured, req);
+            if (applicationAudience == null || configured.TokenExchangeSubjectTokenMaximumLength <= 0
+                || request.SubjectToken.Length > configured.TokenExchangeSubjectTokenMaximumLength)
+            {
+                await ErrorAsync(context, "invalid_grant");
+                return;
+            }
+
             ClaimsPrincipal principal;
             try
             {
-                principal = await principalParser.ParseIdentityAssertionAsync(request.SubjectToken, configured.IDTokenAudience, context.RequestAborted);
+                principal = await principalParser.ParseIdentityAssertionAsync(request.SubjectToken, applicationAudience, context.RequestAborted);
             }
             catch (Niobium.ApplicationException)
             {
@@ -107,7 +127,23 @@ namespace Niobium.Platform.Identity
                 return;
             }
 
-            List<string> roles = [options.Value.DefaultRole];
+            // Eligibility is an existing host business fact, not a new source of claims.
+            // Zero registrations preserve generic issuance; multiple registrations fail closed.
+            ITokenExchangeEligibility? check = eligibility.Value.SingleOrDefault();
+            if (check != null)
+            {
+                TokenExchangeEligibility result = await check.CheckAsync(tenant, user, context.RequestAborted);
+                if (result != TokenExchangeEligibility.Eligible)
+                {
+                    if (result == TokenExchangeEligibility.Unavailable)
+                        await ErrorAsync(context, "temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+                    else
+                        await ErrorAsync(context, result == TokenExchangeEligibility.RegistrationRequired ? "registration_required" : "invalid_grant");
+                    return;
+                }
+            }
+
+            List<string> roles = [configured.DefaultRole];
             Role? entity = await repository.Value.RetrieveAsync(Role.BuildPartitionKey(tenant), Role.BuildRowKey(user), cancellationToken: context.RequestAborted);
             if (entity != null)
             {
@@ -138,8 +174,9 @@ namespace Niobium.Platform.Identity
                 .GroupBy(e => e.Resource)
                 .Select(e => new KeyValuePair<string, string>(e.Key, string.Join(Entitlements.ValueSplitor[0], e.Select(x => x.Permission))))];
 
+            claims.Add(new(Niobium.Identity.Constants.ApplicationExchangeResourceClaim, resource));
             string sid = user.ToKey();
-            string token = await tokenBuilder.BuildAsync(tenant, sid, claims, audience: request.Resource, roles: roles);
+            string token = await tokenBuilder.BuildAsync(tenant, sid, claims, audience: configured.AccessTokenAudience, roles: roles);
             long expiresIn = (long)Math.Floor((new JsonWebToken(token).ValidTo - DateTime.UtcNow).TotalSeconds);
             if (expiresIn <= 0)
                 throw new InvalidOperationException("The issued access token is already expired.");
@@ -151,6 +188,68 @@ namespace Niobium.Platform.Identity
                 TokenType = "Bearer",
                 ExpiresIn = expiresIn,
             }, context.RequestAborted);
+        }
+
+        private static string? ResolveApplication(IdentityServiceOptions configured, HttpRequest request)
+        {
+            Guid[] applications;
+            if (configured.TokenExchangeApplicationIds == null)
+            {
+                if (!Guid.TryParseExact(configured.IDTokenAudience, "D", out Guid app)
+                    || app == Guid.Empty || configured.IDTokenAudience != app.ToString("D"))
+                    return null;
+                applications = [app];
+            }
+            else
+            {
+                applications = configured.TokenExchangeApplicationIds;
+                if (applications.Length == 0 || applications.Any(id => id == Guid.Empty)
+                    || applications.Distinct().Count() != applications.Length)
+                    return null;
+            }
+
+            string? header = configured.TokenExchangeApplicationHeader;
+            if (header != null)
+            {
+                // A designated selector is only a routing hint. The strict assertion parser
+                // independently verifies both the selected audience and the signed GroupSid.
+                if (String.IsNullOrWhiteSpace(header))
+                    return null;
+                if (request.Headers.TryGetValue(header, out var values))
+                {
+                    if (values.Count != 1 || !Guid.TryParseExact(values[0], "D", out Guid selected)
+                        || !applications.Contains(selected))
+                        return null;
+                    return selected.ToString("D");
+                }
+            }
+            return applications.Length == 1 ? applications[0].ToString("D") : null;
+        }
+
+        // Bound the actual transmitted bytes, not just Content-Length (which may be absent),
+        // before parsing. This endpoint consumes the request; no downstream body replay is needed.
+        private static async Task<IFormCollection> ReadBoundedFormAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            byte[] buffer = new byte[MaximumBodyBytes + 1];
+            int length = 0;
+            while (length < buffer.Length)
+            {
+                int count = await request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken);
+                if (count == 0)
+                    break;
+                length += count;
+            }
+            if (length > MaximumBodyBytes)
+                throw new InvalidDataException("The token exchange body exceeds the limit.");
+
+            using MemoryStream body = new(buffer, 0, length, writable: false);
+            FormReader reader = new(body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true))
+            {
+                ValueCountLimit = 16,
+                KeyLengthLimit = 128,
+                ValueLengthLimit = MaximumBodyBytes,
+            };
+            return new FormCollection(await reader.ReadFormAsync(cancellationToken));
         }
 
         private static Task ErrorAsync(HttpContext context, string error, int status = StatusCodes.Status400BadRequest)

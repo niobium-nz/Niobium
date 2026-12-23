@@ -21,6 +21,18 @@
         /// <summary>Explicit public integration client IDs allowed to exchange assertions for this service.</summary>
         public string[] TokenExchangeClientIds { get; set; } = [];
 
+        /// <summary>Registered logical Identity applications; null preserves the single IDTokenAudience configuration. An empty registry allows none.</summary>
+        public Guid[]? TokenExchangeApplicationIds { get; set; }
+
+        /// <summary>Optional request header selecting one registered application before assertion validation.</summary>
+        public string? TokenExchangeApplicationHeader { get; set; }
+
+        /// <summary>Exact external HTTPS token exchange resource. Null uses AccessTokenAudience for legacy single-resource deployments.</summary>
+        public string? TokenExchangeResource { get; set; }
+
+        /// <summary>Maximum accepted subject assertion characters, within the exchange form's byte limit.</summary>
+        public int TokenExchangeSubjectTokenMaximumLength { get; set; } = 65536;
+
         public string DefaultRole { get; set; } = Niobium.Identity.Constants.DefaultRole;
 
         public string? AccessTokenSecret { get; set; }

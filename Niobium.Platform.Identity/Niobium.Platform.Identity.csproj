@@ -41,6 +41,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Niobium.Platform.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Niobium.Identity\Niobium.Identity.csproj" />
     <ProjectReference Include="..\Niobium.Platform\Niobium.Platform.csproj" />
   </ItemGroup>

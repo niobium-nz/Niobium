@@ -11,15 +11,16 @@ namespace Niobium.Channel.Identity
         IOptions<IdentityServiceOptions> options,
         IdentityService identityService,
         Lazy<IEnumerable<IDomainEventHandler<IAuthenticator>>> eventHandlers)
-        : IAuthenticator, IAsyncDisposable
+        : IVerifiedIdentityAuthenticator, IAsyncDisposable
     {
         private static readonly Dictionary<string, StorageSignature> emptyResourceToken = [];
         private readonly SemaphoreSlim initializationLock = new(1, 1);
         private bool disposed;
         private bool isInitialized;
+        private bool rememberSession;
         private static string? savedIDToken;
         private static string? savedAccessToken;
-        private readonly Dictionary<string, StorageSignature> signatures = emptyResourceToken;
+        private readonly Dictionary<string, StorageSignature> signatures = [];
 
         public JsonWebToken? IDToken { get; private set; }
 
@@ -47,7 +48,7 @@ namespace Niobium.Channel.Identity
                 && now - IDToken.ValidFrom > -options.Value.MaxClockSkewTolerence
                 && IDToken.ValidTo - now > -options.Value.MaxClockSkewTolerence)
             {
-                await RefreshAccessTokenAsync(IDToken.EncodedToken, true, cancellationToken);
+                await RefreshAccessTokenAsync(IDToken.EncodedToken, rememberSession, cancellationToken);
                 now = DateTime.UtcNow;
                 if (AccessToken != null
                     && now - AccessToken.ValidFrom > -options.Value.MaxClockSkewTolerence
@@ -101,12 +102,51 @@ namespace Niobium.Channel.Identity
                 }
                 else
                 {
+                    // A fresh nonremembered login must discard previous persisted grants,
+                    // even if Identity returns the exact same assertion as before.
+                    if (!remember)
+                        await LogoutAsync(cancellationToken);
+                    rememberSession = remember;
                     await InitializeIDTokenAsync(result.Token, remember);
                     await RefreshAccessTokenAsync(result.Token, remember, cancellationToken);
                     bool success = await GetAuthenticateStatus(cancellationToken);
-                    await OnAuthenticationUpdated(true, cancellationToken);
+                    await OnAuthenticationUpdated(success, cancellationToken);
                     return new LoginResult { IsSuccess = success };
                 }
+            }
+            catch (Exception)
+            {
+                await LogoutAsync(cancellationToken);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Exchanges an assertion before saving any login state. A registration-required
+        /// response leaves the caller free to register and exchange its same assertion.
+        /// It never saves a pending registration assertion or another user's prior grant.
+        /// </summary>
+        public async Task<LoginResult> CompleteLoginAsync(string identityAssertion, bool remember, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(identityAssertion);
+            await InitializeAsync();
+            try
+            {
+                AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(identityAssertion, cancellationToken);
+                if (result.Token == null)
+                {
+                    await LogoutAsync(cancellationToken);
+                    return new LoginResult { IsSuccess = false, OAuthError = result.OAuthError };
+                }
+
+                // Always clear prior resource-token state before adopting a different login.
+                await LogoutAsync(cancellationToken);
+                rememberSession = remember;
+                await InitializeIDTokenAsync(identityAssertion, remember);
+                await InitializeAccessTokenAsync(result.Token, remember);
+                bool success = await GetAuthenticateStatus(cancellationToken);
+                await OnAuthenticationUpdated(success, cancellationToken);
+                return new LoginResult { IsSuccess = success };
             }
             catch (Exception)
             {
@@ -118,6 +158,7 @@ namespace Niobium.Channel.Identity
         public async Task LogoutAsync(CancellationToken cancellationToken = default)
         {
             await InitializeAsync();
+            rememberSession = false;
             await InitializeIDTokenAsync(null, false);
             await OnAuthenticationUpdated(false, cancellationToken);
         }
@@ -137,7 +178,8 @@ namespace Niobium.Channel.Identity
                 if (value.Expires < DateTimeOffset.UtcNow)
                 {
                     signatures.Remove(key);
-                    await SaveResourceTokensAsync(signatures);
+                    if (rememberSession)
+                        await SaveResourceTokensAsync(signatures);
                 }
                 else
                 {
@@ -167,7 +209,8 @@ namespace Niobium.Channel.Identity
             }
 
             signatures.Add(key, result.Token);
-            await SaveResourceTokensAsync(signatures);
+            if (rememberSession)
+                await SaveResourceTokensAsync(signatures);
             return result.Token.Signature;
         }
 
@@ -218,21 +261,26 @@ namespace Niobium.Channel.Identity
                     if (!isInitialized)
                     {
                         string? idt = await GetSavedIDTokenAsync();
-                        if (!string.IsNullOrWhiteSpace(idt))
+                        rememberSession = !string.IsNullOrWhiteSpace(idt);
+                        if (rememberSession)
                         {
                             await InitializeIDTokenAsync(idt, true);
-                        }
 
-                        string? act = await GetSavedAccessTokenAsync();
-                        if (!string.IsNullOrWhiteSpace(act))
-                        {
-                            await InitializeAccessTokenAsync(act, true);
-                        }
+                            string? act = await GetSavedAccessTokenAsync();
+                            if (!string.IsNullOrWhiteSpace(act))
+                                await InitializeAccessTokenAsync(act, true);
 
-                        IDictionary<string, StorageSignature> ss = await GetSavedResourceTokensAsync();
-                        if (ss.Count > 0)
+                            IDictionary<string, StorageSignature> ss = await GetSavedResourceTokensAsync();
+                            if (ss.Count > 0)
+                                await InitializeResourceTokensAsync(ss, true);
+                        }
+                        else
                         {
-                            await InitializeResourceTokensAsync(ss, true);
+                            // Older clients could accidentally persist a renewed bearer or SAS
+                            // even with Remember disabled. Without the saved Identity assertion,
+                            // this isn't a remembered session; never restore those orphaned grants.
+                            await InitializeAccessTokenAsync(null, false);
+                            await InitializeResourceTokensAsync(emptyResourceToken, false);
                         }
 
                         isInitialized = true;
@@ -261,6 +309,12 @@ namespace Niobium.Channel.Identity
 
                 await InitializeAccessTokenAsync(null, false);
             }
+            else if (token == null)
+            {
+                // Nonremembered login has no saved token to compare. Explicit clearing
+                // must nevertheless discard any current bearer and resource grants.
+                await InitializeAccessTokenAsync(null, false);
+            }
         }
 
         protected async Task InitializeAccessTokenAsync(string? token, bool remember)
@@ -280,6 +334,10 @@ namespace Niobium.Channel.Identity
                     await SaveAccessTokenAsync(null);
                 }
 
+                await InitializeResourceTokensAsync(emptyResourceToken, false);
+            }
+            else if (token == null)
+            {
                 await InitializeResourceTokensAsync(emptyResourceToken, false);
             }
         }
@@ -311,8 +369,7 @@ namespace Niobium.Channel.Identity
             {
                 if (result.StatusCode == HttpStatusCode.Unauthorized || result.OAuthError == "invalid_grant")
                 {
-                    await InitializeIDTokenAsync(null, false);
-                    await OnAuthenticationUpdated(false, cancellationToken);
+                    await LogoutAsync(cancellationToken);
                 }
                 else
                 {
