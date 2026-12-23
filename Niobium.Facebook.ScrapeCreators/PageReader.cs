@@ -15,6 +15,25 @@ namespace Niobium.Facebook.ScrapeCreators
             string url = PageResponse.ConfiguredUrl(page);
             JsonElement profile = await ReadJsonAsync("?url=" + Uri.EscapeDataString(url), cancellationToken);
             string id = PageResponse.Resolve(profile, page, url);
+            await foreach (FacebookPostBatch batch in ReadPostsAsync(id, pinned: false, cancellationToken))
+            {
+                yield return batch;
+            }
+        }
+
+        public IAsyncEnumerable<FacebookPostBatch> ReadByIdAsync(string pageId, CancellationToken cancellationToken = default)
+        {
+            if (!PageResponse.IsPageId(pageId))
+            {
+                throw new ArgumentException("Expected a previously verified numeric Page ID.", nameof(pageId));
+            }
+
+            return ReadPostsAsync(pageId, pinned: true, cancellationToken);
+        }
+
+        private async IAsyncEnumerable<FacebookPostBatch> ReadPostsAsync(string id, bool pinned,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
             HashSet<string> seen = new(StringComparer.Ordinal);
             string? cursor = null;
             do
@@ -26,6 +45,11 @@ namespace Niobium.Facebook.ScrapeCreators
                 }
 
                 JsonElement response = await ReadJsonAsync(path, cancellationToken);
+                if (pinned && PageResponse.ExplicitlyNonPublic(response))
+                {
+                    throw new FacebookReadException(FacebookReadFailure.Access);
+                }
+
                 (FacebookPostBatch batch, cursor) = PageResponse.Read(response, id);
                 if (cursor != null)
                 {

@@ -104,6 +104,77 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public async Task PinnedIdReadsOnlyPostsAndStillFiltersAuthorsAndDates()
+        {
+            Responses responses = new(
+                Json(new { success = true, cursor = "a+&", posts = new object[]
+                {
+                    Post("666", ["https://invalid.example"]),
+                    new { id = "missing-author" },
+                    new { author = new { id = "125" }, id = "missing-time", url = Page },
+                    new { author = new { id = "125" }, isDraft = true },
+                    Post()
+                } }),
+                Json(new { success = true, posts = Array.Empty<object>() }));
+            await using ServiceProvider host = Host(responses);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            var batches = await reader.ReadByIdAsync("125").ToListAsync();
+            Assert.HasCount(2, batches);
+            Assert.AreEqual("125", batches[0].PageId);
+            Assert.AreEqual("opaque", batches[0].Posts.Single().Id);
+            Assert.AreEqual(1, batches[0].UnverifiedTimes);
+            Assert.IsTrue(batches[0].HasMore);
+            Assert.IsFalse(batches[1].HasMore);
+            Assert.IsEmpty(batches[1].Posts);
+            CollectionAssert.AreEqual(new[]
+            {
+                "/v1/facebook/profile/posts?pageId=125",
+                "/v1/facebook/profile/posts?pageId=125&cursor=a%2B%26"
+            }, responses.Requests.Select(uri => uri.PathAndQuery).ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("https://www.facebook.com/Example/")]
+        [DataRow("125&cursor=other")]
+        [DataRow("１２５")]
+        public void PinnedIdAcceptsOnlyASingleNumericPage(string value)
+        {
+            using Responses responses = new();
+            using ServiceProvider host = Host(responses);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            Assert.Throws<ArgumentException>(() => { _ = reader.ReadByIdAsync(value); });
+            Assert.IsEmpty(responses.Requests);
+        }
+
+        [TestMethod]
+        [DataRow(403)]
+        [DataRow(404)]
+        public async Task UnavailablePinnedPageIsNotAnEmptyFeed(int status)
+        {
+            Responses responses = new(new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = JsonContent.Create(new { success = false, posts = Array.Empty<object>() })
+            });
+            await using ServiceProvider host = Host(responses);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            var error = await Assert.ThrowsAsync<FacebookReadException>(async () => await reader.ReadByIdAsync("125").ToListAsync());
+            Assert.AreEqual(FacebookReadFailure.Access, error.Reason);
+            Assert.HasCount(1, responses.Requests);
+        }
+
+        [TestMethod]
+        public async Task ExplicitlyPrivatePinnedPageDoesNotYieldPosts()
+        {
+            Responses responses = new(Json(new { success = true, isPrivate = true, posts = new[] { Post() } }));
+            await using ServiceProvider host = Host(responses);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            var error = await Assert.ThrowsAsync<FacebookReadException>(async () => await reader.ReadByIdAsync("125").ToListAsync());
+            Assert.AreEqual(FacebookReadFailure.Access, error.Reason);
+            Assert.HasCount(1, responses.Requests);
+        }
+
+        [TestMethod]
         public async Task OpaquePaginationStartsFreshAndDoesNotCycle()
         {
             object batch = new { success = true, cursor = "same", posts = Array.Empty<object>() };

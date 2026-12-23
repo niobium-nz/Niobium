@@ -6,6 +6,11 @@ namespace Niobium.Facebook
         // when the caller's time window or read budget has been reached.
         IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page, CancellationToken cancellationToken = default);
 
+        // Use a previously verified numeric Page ID; a retry never falls back to
+        // resolving a URL. Implementations without this capability must fail closed.
+        IAsyncEnumerable<FacebookPostBatch> ReadByIdAsync(string pageId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("This reader does not support preverified Page IDs.");
+
         Task<FacebookImage> DownloadAsync(FacebookPhoto photo, CancellationToken cancellationToken = default);
     }
 
