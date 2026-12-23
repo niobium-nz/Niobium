@@ -11,6 +11,11 @@ namespace Niobium.Facebook.ScrapeCreators
         [GeneratedRegex(@"\Ahttps://www\.facebook\.com/[a-zA-Z0-9._-]{1,128}/?\z")]
         private static partial Regex PageUrl();
 
+        internal static bool IsPageId(string? page) => page is not null && Numeric().IsMatch(page);
+
+        internal static bool ExplicitlyNonPublic(JsonElement response)
+            => response.Field("isPrivate").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.False);
+
         public static string ConfiguredUrl(string page)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(page);
