@@ -72,7 +72,7 @@ namespace Niobium.Channel.Identity
             {
                 Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
             };
-            ConfigureBrowserCredentialRequest(configured, request);
+            ConfigureCredentialRequest(configured, request);
             using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.Accepted)
                 return new EmailChallengeResponse(response.StatusCode, null);
@@ -97,7 +97,7 @@ namespace Niobium.Channel.Identity
             string envelope = $"{configured.App:D}|{email}:EMAIL:{challengeId:N}:{code}";
             request.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BasicLoginScheme,
                 Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)));
-            ConfigureBrowserCredentialRequest(configured, request);
+            ConfigureCredentialRequest(configured, request);
             using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (response.StatusCode == HttpStatusCode.OK
@@ -128,13 +128,17 @@ namespace Niobium.Channel.Identity
             return url;
         }
 
-        private static void ConfigureBrowserCredentialRequest(IdentityServiceOptions configured, HttpRequestMessage request)
+        private static void ConfigureCredentialRequest(IdentityServiceOptions configured, HttpRequestMessage request)
         {
             if (OperatingSystem.IsBrowser())
             {
                 Action<HttpRequestMessage> configure = configured.ConfigureBrowserTokenExchangeRequest
                     ?? throw new InvalidOperationException("The browser credential transport must disable redirects.");
                 configure(request);
+            }
+            else
+            {
+                request.Headers.CacheControl = new() { NoStore = true };
             }
         }
 
@@ -155,7 +159,7 @@ namespace Niobium.Channel.Identity
                     throw new InvalidOperationException("Application selection requires a configured application and selector header.");
                 request.Headers.Add(configured.TokenExchangeApplicationHeader, configured.App.ToString("D"));
             }
-            ConfigureBrowserCredentialRequest(configured, request);
+            ConfigureCredentialRequest(configured, request);
 
             using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };

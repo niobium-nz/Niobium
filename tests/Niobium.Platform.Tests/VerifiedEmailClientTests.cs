@@ -37,6 +37,7 @@ namespace Niobium.Platform.Tests
             {
                 calls++;
                 Assert.AreEqual(HttpMethod.Post, request.Method);
+                Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
                 if (calls == 1)
                 {
                     Assert.AreEqual($"https://identity.example.invalid/applications/{App:D}/email-challenges", request.RequestUri?.AbsoluteUri);
@@ -127,6 +128,7 @@ namespace Niobium.Platform.Tests
             using Handler handler = new(async request =>
             {
                 Assert.AreEqual(HttpMethod.Post, request.Method);
+                Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
                 Assert.AreEqual("https://service.example.invalid/token", request.RequestUri?.AbsoluteUri);
                 Assert.AreEqual(App.ToString("D"), request.Headers.GetValues("X-Registered-App").Single());
                 Assert.IsNull(request.Headers.Authorization);
@@ -191,10 +193,198 @@ namespace Niobium.Platform.Tests
             Assert.AreEqual(2000000000L, response.Token.Expiry);
         }
 
-        private static string Token(Guid user) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Remember_choice_survives_automatic_renewal_and_resource_access(bool remember)
+        {
+            Guid user = Guid.NewGuid();
+            string assertion = Token(user);
+            string expired = Token(user, DateTime.UtcNow.AddMinutes(-10));
+            string renewed = Token(user);
+            int exchanges = 0, signatures = 0;
+            using Handler handler = new(request =>
+            {
+                if (request.RequestUri?.AbsolutePath == "/token")
+                {
+                    exchanges++;
+                    Assert.AreEqual(HttpMethod.Post, request.Method);
+                    Assert.AreEqual(App.ToString("D"), request.Headers.GetValues("X-Registered-App").Single());
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new TokenExchangeResponse
+                        {
+                            AccessToken = exchanges == 1 ? expired : renewed,
+                            IssuedTokenType = TokenExchangeProtocol.AccessTokenType, TokenType = "Bearer", ExpiresIn = 300,
+                        }),
+                    });
+                }
+                signatures++;
+                Assert.AreEqual("/rsas", request.RequestUri?.AbsolutePath);
+                Assert.AreEqual(renewed, request.Headers.Authorization?.Parameter);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new StorageSignature
+                    {
+                        Signature = "fixture", Control = new StorageControl(1, "Invoice"),
+                        Expiry = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
+                    }),
+                });
+            });
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            BrowserCache storage = new();
+            await using (LocalAuthenticator authenticator = new(options, service, storage))
+            {
+                LoginResult result = await authenticator.CompleteLoginAsync(assertion, remember);
+                Assert.IsTrue(result.IsSuccess);
+                Assert.AreEqual(2, exchanges); // expired returned token forced automatic same-assertion renewal
+                Assert.AreEqual(renewed, authenticator.AccessToken?.EncodedToken);
+                Assert.AreEqual("fixture", await authenticator.RetrieveResourceTokenAsync(ResourceType.AzureStorageTable, "Invoice", "owner", null));
+                Assert.AreEqual("fixture", await authenticator.RetrieveResourceTokenAsync(ResourceType.AzureStorageTable, "Invoice", "owner", null));
+                Assert.AreEqual(1, signatures); // still cached in memory if Remember disabled
+                Assert.AreEqual(remember ? assertion : null, storage.IDToken);
+                Assert.AreEqual(remember ? renewed : null, storage.AccessToken);
+                Assert.AreEqual(remember ? 1 : 0, storage.ResourceTokens.Count);
+            }
+            await using LocalAuthenticator reopened = new(options, service, storage);
+            Assert.AreEqual(remember, await reopened.GetAuthenticateStatus());
+            if (remember)
+            {
+                Assert.AreEqual(renewed, reopened.AccessToken?.EncodedToken);
+                Assert.AreEqual("fixture", await reopened.RetrieveResourceTokenAsync(ResourceType.AzureStorageTable, "Invoice", "owner", null));
+                Assert.AreEqual(1, signatures);
+                Assert.AreEqual(2, exchanges); // cached remembered token restored, no unnecessary exchange
+            }
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Existing_basic_login_still_requests_identity_with_GET_then_renews_with_POST(bool renewalDenied)
+        {
+            Guid user = Guid.NewGuid();
+            string assertion = Token(user);
+            string expired = Token(user, DateTime.UtcNow.AddMinutes(-10));
+            string renewed = Token(user);
+            int loginCalls = 0, exchangeCalls = 0;
+            using Handler handler = new(request =>
+            {
+                if (request.RequestUri?.AbsolutePath == "/auth")
+                {
+                    loginCalls++;
+                    Assert.AreEqual(HttpMethod.Get, request.Method);
+                    Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
+                    Assert.AreEqual($"{App:D}|person:PIN:example",
+                        Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization!.Parameter!)));
+                    HttpResponseMessage result = new(HttpStatusCode.OK);
+                    result.Headers.TryAddWithoutValidation("Authorization", $"Bearer {assertion}");
+                    return Task.FromResult(result);
+                }
+
+                exchangeCalls++;
+                Assert.AreEqual(HttpMethod.Post, request.Method);
+                Assert.AreEqual("/token", request.RequestUri?.AbsolutePath);
+                if (exchangeCalls == 2 && renewalDenied)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new TokenExchangeError { Error = "invalid_grant" }) });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new TokenExchangeResponse
+                    {
+                        AccessToken = exchangeCalls == 1 ? expired : renewed,
+                        IssuedTokenType = TokenExchangeProtocol.AccessTokenType, TokenType = "Bearer", ExpiresIn = 300,
+                    }),
+                });
+            });
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            BrowserCache storage = new();
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            LoginResult login = await authenticator.LoginAsync(AuthenticationScheme.BasicLoginScheme, $"{App:D}|person", "PIN:example", false);
+            Assert.AreEqual(!renewalDenied, login.IsSuccess);
+            Assert.AreEqual(1, loginCalls);
+            Assert.AreEqual(2, exchangeCalls);
+            Assert.AreEqual(renewalDenied ? null : assertion, authenticator.IDToken?.EncodedToken);
+            Assert.AreEqual(renewalDenied ? null : renewed, authenticator.AccessToken?.EncodedToken);
+            Assert.IsNull(storage.IDToken);
+            Assert.IsNull(storage.AccessToken);
+            Assert.AreEqual(0, storage.ResourceTokens.Count);
+        }
+
+        [TestMethod]
+        public async Task Switching_legacy_login_to_nonremembered_clears_even_identical_saved_tokens()
+        {
+            string assertion = Token(Guid.NewGuid());
+            string access = Token(Guid.NewGuid());
+            BrowserCache storage = new() { IDToken = assertion, AccessToken = access };
+            storage.ResourceTokens.Add("1:Invoice:owner:", new StorageSignature
+            {
+                Signature = "prior", Control = new StorageControl(1, "Invoice"), Expiry = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
+            });
+            int calls = 0;
+            using Handler handler = new(request =>
+            {
+                calls++;
+                if (request.RequestUri?.AbsolutePath == "/auth")
+                {
+                    HttpResponseMessage response = new(HttpStatusCode.OK);
+                    response.Headers.TryAddWithoutValidation("Authorization", $"Bearer {assertion}");
+                    return Task.FromResult(response);
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new TokenExchangeResponse
+                    {
+                        AccessToken = access, IssuedTokenType = TokenExchangeProtocol.AccessTokenType,
+                        TokenType = "Bearer", ExpiresIn = 300,
+                    }),
+                });
+            });
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            Assert.IsTrue(await authenticator.GetAuthenticateStatus());
+            Assert.AreEqual(0, calls);
+            LoginResult result = await authenticator.LoginAsync(AuthenticationScheme.BasicLoginScheme, $"{App:D}|person", "PIN:example", false);
+            Assert.IsTrue(result.IsSuccess);
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual(assertion, authenticator.IDToken?.EncodedToken);
+            Assert.AreEqual(access, authenticator.AccessToken?.EncodedToken);
+            Assert.IsNull(storage.IDToken);
+            Assert.IsNull(storage.AccessToken);
+            Assert.AreEqual(0, storage.ResourceTokens.Count);
+        }
+
+        [TestMethod]
+        public async Task Access_and_resource_tokens_left_by_old_nonremembered_session_are_not_restored()
+        {
+            BrowserCache storage = new() { AccessToken = Token(Guid.NewGuid()) };
+            storage.ResourceTokens.Add("1:Invoice:owner:", new StorageSignature
+            {
+                Signature = "old-fixture", Control = new StorageControl(1, "Invoice"),
+                Expiry = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
+            });
+            using Handler handler = new(_ => throw new InvalidOperationException("An orphaned grant must not trigger a request."));
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            Assert.IsFalse(await authenticator.GetAuthenticateStatus());
+            Assert.IsNull(authenticator.IDToken);
+            Assert.IsNull(authenticator.AccessToken);
+            Assert.IsNull(storage.AccessToken);
+            Assert.AreEqual(0, storage.ResourceTokens.Count);
+        }
+
+        private static string Token(Guid user, DateTime? expires = null) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = "synthetic", Audience = App.ToString("D"),
-            Expires = DateTime.UtcNow.AddMinutes(5),
+            NotBefore = DateTime.UtcNow.AddMinutes(-30),
+            IssuedAt = DateTime.UtcNow.AddMinutes(-30),
+            Expires = expires ?? DateTime.UtcNow.AddMinutes(5),
             Claims = new Dictionary<string, object> { ["sub"] = user.ToString("D") },
             SigningCredentials = new(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(new string('s', 64))), SecurityAlgorithms.HmacSha256),
         });
@@ -204,15 +394,30 @@ namespace Niobium.Platform.Tests
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => callback(request);
         }
 
-        private sealed class LocalAuthenticator(IOptions<IdentityServiceOptions> options, IdentityService service)
+        private sealed class BrowserCache
+        {
+            public string? IDToken { get; set; }
+            public string? AccessToken { get; set; }
+            public Dictionary<string, StorageSignature> ResourceTokens { get; set; } = [];
+        }
+
+        private sealed class LocalAuthenticator(IOptions<IdentityServiceOptions> options, IdentityService service, BrowserCache? cache = null)
             : DefaultAuthenticator(options, service, new Lazy<IEnumerable<IDomainEventHandler<IAuthenticator>>>(() => []))
         {
-            public string? StoredIDToken { get; private set; }
-            public string? StoredToken { get; private set; }
-            protected override Task<string?> GetSavedIDTokenAsync() => Task.FromResult(StoredIDToken);
-            protected override Task SaveIDTokenAsync(string? token) { StoredIDToken = token; return Task.CompletedTask; }
-            protected override Task<string?> GetSavedAccessTokenAsync() => Task.FromResult(StoredToken);
-            protected override Task SaveAccessTokenAsync(string? token) { StoredToken = token; return Task.CompletedTask; }
+            private readonly BrowserCache storage = cache ?? new();
+            public string? StoredIDToken => storage.IDToken;
+            public string? StoredToken => storage.AccessToken;
+            protected override Task<string?> GetSavedIDTokenAsync() => Task.FromResult(storage.IDToken);
+            protected override Task SaveIDTokenAsync(string? token) { storage.IDToken = token; return Task.CompletedTask; }
+            protected override Task<string?> GetSavedAccessTokenAsync() => Task.FromResult(storage.AccessToken);
+            protected override Task SaveAccessTokenAsync(string? token) { storage.AccessToken = token; return Task.CompletedTask; }
+            protected override Task<IDictionary<string, StorageSignature>> GetSavedResourceTokensAsync()
+                => Task.FromResult<IDictionary<string, StorageSignature>>(new Dictionary<string, StorageSignature>(storage.ResourceTokens));
+            protected override Task SaveResourceTokensAsync(IDictionary<string, StorageSignature> resourceTokens)
+            {
+                storage.ResourceTokens = new(resourceTokens);
+                return Task.CompletedTask;
+            }
         }
     }
 }

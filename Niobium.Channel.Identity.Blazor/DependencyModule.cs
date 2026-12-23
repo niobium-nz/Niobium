@@ -25,7 +25,11 @@ namespace Niobium.Channel.Identity.Blazor
             }
 
             services.PostConfigure<IdentityServiceOptions>(o =>
-                o.ConfigureBrowserTokenExchangeRequest = request => request.SetBrowserRequestOption("redirect", "error"));
+                o.ConfigureBrowserTokenExchangeRequest = request =>
+                {
+                    request.SetBrowserRequestOption("redirect", "error");
+                    request.SetBrowserRequestOption("cache", "no-store");
+                });
 
             services.AddChannelBlazor();
 
