@@ -34,7 +34,7 @@ namespace Niobium.SNS.Facebook
             }
         }
 
-        internal static string Resolve(JsonElement profile, string configured, string url)
+        internal static string Resolve(JsonElement profile, string configured, string url, bool acceptProfileQuery = false)
         {
             RequirePublic(profile);
             string id = profile.Text("id") ?? "";
@@ -42,7 +42,9 @@ namespace Niobium.SNS.Facebook
             bool matches = IsPageId(configured)
                 ? id == configured
                 : canonical.TrimEnd('/').Equals(url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-            if (!matches || !IsPageId(id) || !PageUrl().IsMatch(canonical)
+            bool canonicalPublic = PageUrl().IsMatch(canonical)
+                || (acceptProfileQuery && canonical == "https://www.facebook.com/profile.php?id=" + id);
+            if (!matches || !IsPageId(id) || !canonicalPublic
                 || profile.Field("success").ValueKind != JsonValueKind.True)
             {
                 throw new FacebookReadException(FacebookReadFailure.Access);
@@ -113,6 +115,10 @@ namespace Niobium.SNS.Facebook
                 photos.Add(new FacebookPhoto(address));
             }
         }
+
+        internal static bool IsConcretePhoto(string? id, string? url) =>
+            IsPageId(id) && PublicLink(url) && Uri.TryCreate(url, UriKind.Absolute, out Uri? photo)
+            && photo.AbsolutePath is ("/photo" or "/photo/" or "/photo.php") && photo.Query == "?fbid=" + id;
 
         private static bool PublicLink(string? link) =>
             Uri.TryCreate(link, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps

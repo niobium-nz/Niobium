@@ -95,6 +95,21 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public async Task LurkChecksNumericDiscoveryWithTheDocumentedProfileUrl()
+        {
+            const string profileUrl = "https://www.facebook.com/profile.php?id=" + Page;
+            using var transport = new Fixture(FacebookPageProvider.LurkApi,
+                Wire(new { success = true, id = Page, page_id = "185", type = "page", url = profileUrl }),
+                Wire(Batch([])));
+            await using ServiceProvider host = Host(FacebookPageProvider.LurkApi, transport);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            var batch = await reader.ReadAsync(Page).FirstAsync();
+            Assert.AreEqual(Page, batch.PageId);
+            Assert.AreEqual("/v1/facebook/profile?url=" + Uri.EscapeDataString(profileUrl), transport.Requests[0].PathAndQuery);
+            Assert.AreEqual("/v1/facebook/profile/posts?pageId=125", transport.Requests[1].PathAndQuery);
+        }
+
+        [TestMethod]
         [DataRow("personal", PageUrl)]
         [DataRow("page", "https://www.facebook.com/fakesource")]
         public async Task LurkDiscoveryRejectsPersonalAccountsAndUnexpectedPageIdentity(string type, string url)
@@ -126,9 +141,13 @@ namespace Niobium.Platform.Tests
                     media = new[] { Image("https://invalid.example/never-read") } },
                 new { author = Owner, post_id = "9009", created_at = Published.ToUnixTimeSeconds(), url = Link,
                     text = Caption, link = new { image_url = "https://photos.fbcdn.net/preview?original=1" },
-                    media = new object[] { Image(Photo1), Image("https://photos.fbcdn.net/preview?other=1"),
+                    media = new object[] {
+                        new { type = "image", id = "441", url = "https://www.facebook.com/photo/?fbid=441", image_url = Photo1 },
+                        Image("https://photos.fbcdn.net/preview?other=1"),
+                        Image("https://another-shard.fbcdn.net/transformed/preview"),
                         new { type = "video", image_url = "https://photos.fbcdn.net/thumb" },
-                        Image("https://photos.fbcdn.net/thumb?other=1"), Image(Photo2) } }
+                        Image("https://photos.fbcdn.net/thumb?other=1"),
+                        new { type = "image", id = "442", url = "https://www.facebook.com/photo.php?fbid=442", image_url = Photo2 } } }
             ];
 
             using var transport = new Fixture(FacebookPageProvider.LurkApi, Wire(Batch(posts)),

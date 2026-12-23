@@ -6,6 +6,8 @@ namespace Niobium.SNS.Facebook
 {
     internal abstract class PageReader(HttpClient client, string apiKey, string profile, TimeProvider clock) : IFacebookPageReader
     {
+        protected virtual string ProfileUrl(string page) => PageJson.ConfiguredUrl(page);
+
         protected abstract string Resolve(JsonElement response, string configured, string url);
 
         protected abstract FacebookPostBatch Read(JsonElement response, string pageId, bool hasMore, DateTimeOffset now);
@@ -14,7 +16,7 @@ namespace Niobium.SNS.Facebook
         public async IAsyncEnumerable<FacebookPostBatch> ReadAsync(string page,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            string url = PageJson.ConfiguredUrl(page);
+            string url = ProfileUrl(page);
             JsonElement result = await ReadJsonAsync("?url=" + Uri.EscapeDataString(url), cancellationToken);
             string id = Resolve(result, page, url);
             await foreach (FacebookPostBatch batch in ReadPostsAsync(id, cancellationToken))

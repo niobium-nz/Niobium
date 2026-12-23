@@ -22,10 +22,10 @@ await foreach (FacebookPostBatch batch in reader.ReadByIdAsync(verifiedPageId, c
 }
 ```
 
-**Onboarding:** `ReadAsync` looks up a canonical Page URL or checks a numeric ID
-before reading. For LurkAPI this uses the profile `id` (not its Ad Library
-`page_id`), and requires the profile be explicitly a Page. Persist the verified
-ID and use `ReadByIdAsync` for regular reads. That method expects you verified
+**Onboarding:** `ReadAsync` looks up a single-segment canonical Page URL or checks a numeric ID
+before reading the logged-out timeline. For LurkAPI this uses the profile `id`
+(not its Ad Library `page_id`) and requires the profile be explicitly a Page.
+For a Page with an alternate URL shape, supply its independently verified numeric ID. Profile metadata alone is not evidence that the timeline is public. Persist the verified ID and use `ReadByIdAsync` for regular reads. That method expects you verified
 the Page before configuration, uses only the timeline endpoint, and filters for
 the exact Page author. One timeline request per batch, including empty batches;
 there is no extra lookup for each poll. This library does not cover personal
@@ -35,7 +35,9 @@ accounts, groups or nonpublic content.
 publication timestamp. A missing timestamp increments `UnverifiedTimes`; it is
 not inferred from media or a shared original. Photo order follows the provider;
 link previews, video thumbnails and shared-original photos are not downloaded.
-Unsupported attachments are marked, and image downloads allow only bounded
+For a LurkAPI post that mixes photos and previews, an image with no independently
+identified Facebook photo is omitted. Unsupported attachments are marked, and
+image downloads allow only bounded
 JPEG/PNG from validated Facebook CDN URLs with no API key. Actual photo resolution
 and availability may differ by provider. Repeated posts can appear across pages;
 deduplicate by Facebook Page ID and publication ID, never by permalink,

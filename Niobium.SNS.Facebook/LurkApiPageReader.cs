@@ -5,6 +5,10 @@ namespace Niobium.SNS.Facebook
     internal sealed class LurkApiPageReader(HttpClient client, string key, TimeProvider clock)
         : PageReader(client, key, "https://api.lurkapi.com/v1/facebook/profile", clock)
     {
+        protected override string ProfileUrl(string page) => PageJson.IsPageId(page)
+            ? "https://www.facebook.com/profile.php?id=" + page
+            : base.ProfileUrl(page);
+
         protected override string Resolve(JsonElement response, string configured, string url)
         {
             if (response.Text("type") != "page")
@@ -13,7 +17,7 @@ namespace Niobium.SNS.Facebook
             }
 
             // The timeline is keyed by the profile id. The separate page_id field is for Ad Library.
-            return PageJson.Resolve(response, configured, url);
+            return PageJson.Resolve(response, configured, url, acceptProfileQuery: true);
         }
 
         protected override FacebookPostBatch Read(JsonElement response, string pageId, bool hasMore, DateTimeOffset now)
@@ -77,6 +81,7 @@ namespace Niobium.SNS.Facebook
                 throw new FacebookReadException(FacebookReadFailure.Media);
             }
 
+            bool mixed = unsupported || media.EnumerateArray().Any(item => item.Text("type") != "image");
             var previews = media.EnumerateArray().Where(item => item.Text("type") != "image")
                 .Select(item => item.Text("image_url")).Append(link.Text("image_url")).ToArray();
             List<FacebookPhoto> photos = [];
@@ -90,14 +95,16 @@ namespace Niobium.SNS.Facebook
                 }
 
                 string? url = item.Text("image_url");
-                if (!previews.Any(preview => PageJson.IsPreview(url, preview)))
+                if (previews.Any(preview => PageJson.IsPreview(url, preview))
+                    || (mixed && !PageJson.IsConcretePhoto(item.Text("id"), item.Text("url"))))
                 {
-                    PageJson.AddPhoto(photos, unique, url);
-                }
-                else
-                {
+                    // A link/video preview may be missing or use a different CDN path.
+                    // Keep mixed-post images only with their own Facebook photo identity.
                     unsupported = true;
+                    continue;
                 }
+
+                PageJson.AddPhoto(photos, unique, url);
             }
 
             return (photos.AsReadOnly(), unsupported);
