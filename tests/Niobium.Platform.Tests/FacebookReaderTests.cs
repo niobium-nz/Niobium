@@ -111,7 +111,7 @@ namespace Niobium.Platform.Tests
                 {
                     Post("666", ["https://invalid.example"]),
                     new { id = "missing-author" },
-                    new { author = new { id = "125" }, id = "missing-time" },
+                    new { author = new { id = "125" }, id = "missing-time", url = Page },
                     new { author = new { id = "125" }, isDraft = true },
                     Post()
                 } }),
