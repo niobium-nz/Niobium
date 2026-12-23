@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Channel;
+using Niobium.Channel.Identity.Blazor;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -377,6 +382,51 @@ namespace Niobium.Platform.Tests
             Assert.IsNull(authenticator.AccessToken);
             Assert.IsNull(storage.AccessToken);
             Assert.AreEqual(0, storage.ResourceTokens.Count);
+        }
+
+        [TestMethod]
+        public async Task Blazor_authentication_provider_and_event_handler_notify_the_same_client_instance()
+        {
+            ServiceCollection registrations = new();
+            registrations.AddIdentityBlazor();
+            BrowserAuthenticator authenticator = new();
+            registrations.AddSingleton<IAuthenticator>(authenticator);
+            using ServiceProvider services = registrations.BuildServiceProvider();
+
+            AuthenticationStateProvider provider = services.GetRequiredService<AuthenticationStateProvider>();
+            IDomainEventHandler<IAuthenticator> handler = services.GetServices<IDomainEventHandler<IAuthenticator>>().Single();
+            Assert.AreSame<object>(provider, handler);
+            Assert.AreSame(provider, services.GetRequiredService<AuthenticationStateProvider>());
+            Assert.IsFalse((await provider.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated == true);
+
+            Task<AuthenticationState>? update = null;
+            provider.AuthenticationStateChanged += state => update = state;
+            authenticator.SignedIn = true;
+            await handler.HandleAsync(new AuthenticationUpdatedEvent { IsAuthenticated = true });
+            Assert.IsNotNull(update);
+            Assert.IsTrue((await update).User.Identity?.IsAuthenticated == true);
+            Assert.AreEqual("synthetic", (await update).User.FindFirst(ClaimTypes.Sid)?.Value);
+
+            update = null;
+            authenticator.SignedIn = false;
+            await handler.HandleAsync(new AuthenticationUpdatedEvent { IsAuthenticated = false });
+            Assert.IsNotNull(update);
+            Assert.IsFalse((await update).User.Identity?.IsAuthenticated == true);
+        }
+
+        private sealed class BrowserAuthenticator : IAuthenticator
+        {
+            public bool SignedIn { get; set; }
+            public JsonWebToken? IDToken => null;
+            public JsonWebToken? AccessToken => null;
+            public Task<bool> GetAuthenticateStatus(CancellationToken cancellationToken = default) => Task.FromResult(SignedIn);
+            public Task<IEnumerable<Claim>?> GetClaimsAsync(CancellationToken cancellationToken = default)
+                => Task.FromResult<IEnumerable<Claim>?>(SignedIn ? [new Claim(ClaimTypes.Sid, "synthetic")] : null);
+            public Task<LoginResult> LoginAsync(string scheme, string identity, string? credential, bool remember, CancellationToken cancellationToken = default)
+                => throw new NotSupportedException();
+            public Task LogoutAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<string> RetrieveResourceTokenAsync(ResourceType type, string resource, string? partition = null, string? id = null, CancellationToken cancellationToken = default)
+                => throw new NotSupportedException();
         }
 
         private static string Token(Guid user, DateTime? expires = null) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor

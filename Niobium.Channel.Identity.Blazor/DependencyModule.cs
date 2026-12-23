@@ -35,9 +35,11 @@ namespace Niobium.Channel.Identity.Blazor
 
             services.AddAuthorizationCore();
             services.AddSingleton<IAuthenticator, LocalStorageAuthenticator>();
-            services.AddTransient<AuthenticationStateAdaptor>();
-            services.AddTransient<IDomainEventHandler<IAuthenticator>>(sp => sp.GetRequiredService<AuthenticationStateAdaptor>());
-            services.AddTransient<AuthenticationStateProvider>(sp => sp.GetRequiredService<AuthenticationStateAdaptor>());
+            // The browser's single LocalStorageAuthenticator and cascading authentication
+            // provider must observe the same state event instance across client navigation.
+            services.AddSingleton<AuthenticationStateAdaptor>();
+            services.AddSingleton<IDomainEventHandler<IAuthenticator>>(sp => sp.GetRequiredService<AuthenticationStateAdaptor>());
+            services.AddSingleton<AuthenticationStateProvider>(sp => sp.GetRequiredService<AuthenticationStateAdaptor>());
             return services;
         }
     }
