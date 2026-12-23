@@ -70,14 +70,14 @@ namespace Niobium.Channel.Identity
             Uri url = SecureEndpoint($"{configured.IDTokenHost.TrimEnd('/')}/applications/{configured.App:D}/email-challenges");
             using HttpRequestMessage request = new(HttpMethod.Post, url)
             {
-                Content = JsonContent.Create(new EmailChallengeRequest(email)),
+                Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
             };
             ConfigureBrowserCredentialRequest(configured, request);
             using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.Accepted)
                 return new EmailChallengeResponse(response.StatusCode, null);
 
-            EmailChallengeBody? body = await response.Content.ReadFromJsonAsync<EmailChallengeBody>(cancellationToken);
+            EmailChallengeBody? body = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.EmailChallengeBody, cancellationToken);
             if (body == null || body.ChallengeId == Guid.Empty)
                 throw new InvalidDataException("Invalid email challenge response.");
             return new EmailChallengeResponse(response.StatusCode, body.ChallengeId);
@@ -138,9 +138,6 @@ namespace Niobium.Channel.Identity
             }
         }
 
-        private sealed record EmailChallengeRequest(string Email);
-        private sealed record EmailChallengeBody(Guid ChallengeId);
-
         public async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, CancellationToken? cancellationToken)
         {
             cancellationToken ??= CancellationToken.None;
@@ -150,7 +147,7 @@ namespace Niobium.Channel.Identity
             using HttpRequestMessage request = new(HttpMethod.Post, url)
             {
                 Content = new FormUrlEncodedContent(TokenExchangeProtocol.CreateParameters(
-                    configured.TokenExchangeClientId ?? configured.App.ToString("D"), idToken, configured.AccessTokenAudience)),
+                    configured.TokenExchangeClientId ?? configured.App.ToString("D"), idToken, configured.TokenExchangeResource ?? configured.AccessTokenAudience)),
             };
             if (configured.TokenExchangeApplicationHeader != null)
             {
@@ -166,13 +163,13 @@ namespace Niobium.Channel.Identity
             {
                 if (response.Content.Headers.ContentType?.MediaType == "application/json")
                 {
-                    TokenExchangeError? error = await response.Content.ReadFromJsonAsync<TokenExchangeError>(cancellationToken.Value);
+                    TokenExchangeError? error = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.TokenExchangeError, cancellationToken.Value);
                     result.OAuthError = error?.Error;
                 }
                 return result;
             }
 
-            TokenExchangeResponse? token = await response.Content.ReadFromJsonAsync<TokenExchangeResponse>(cancellationToken.Value);
+            TokenExchangeResponse? token = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.TokenExchangeResponse, cancellationToken.Value);
             if (token == null || String.IsNullOrWhiteSpace(token.AccessToken)
                 || token.IssuedTokenType != TokenExchangeProtocol.AccessTokenType
                 || !String.Equals(token.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
@@ -209,7 +206,7 @@ namespace Niobium.Channel.Identity
                 return result;
             }
 
-            result.Token = await response.Content.ReadFromJsonAsync<StorageSignature>(cancellationToken.Value);
+            result.Token = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.StorageSignature, cancellationToken.Value);
 
             if (result.Token == null)
             {

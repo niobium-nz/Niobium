@@ -34,6 +34,9 @@
         /// <summary>Optional registered-application selector header used on application exchange; value is the configured App GUID.</summary>
         public string? TokenExchangeApplicationHeader { get; set; }
 
+        /// <summary>Public HTTPS resource requested in an exchange. Null falls back to AccessTokenAudience for existing integrations.</summary>
+        public string? TokenExchangeResource { get; set; }
+
         /// <summary>Browser transport hook. The host must configure the request not to follow redirects.</summary>
         public Action<HttpRequestMessage>? ConfigureBrowserTokenExchangeRequest { get; set; }
 
