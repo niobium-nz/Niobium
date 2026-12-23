@@ -71,6 +71,17 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public async Task ScrapeCreatorsPreservesAnExistingOpaqueStoryId()
+        {
+            object post = new { id = "legacy-opaque-id", author = Owner, parent_publication_time = Published, url = Link, text = Caption };
+            using var transport = new Fixture(FacebookPageProvider.ScrapeCreators, Wire(Batch([post])));
+            await using ServiceProvider host = Host(FacebookPageProvider.ScrapeCreators, transport);
+            var reader = host.GetRequiredService<IFacebookPageReader>();
+            var batch = await reader.ReadByIdAsync(Page).FirstAsync();
+            Assert.AreEqual("legacy-opaque-id", batch.Posts.Single().Id);
+        }
+
+        [TestMethod]
         public async Task LurkDiscoversTheTimelineIdNotTheAdLibraryId()
         {
             using var transport = new Fixture(FacebookPageProvider.LurkApi,
@@ -209,7 +220,7 @@ namespace Niobium.Platform.Tests
             HttpMessageHandler handler = host.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ClientName);
             while (handler is DelegatingHandler outer)
             {
-                Assert.IsFalse(outer is ResilienceHandler);
+                Assert.IsNotInstanceOfType(outer, typeof(ResilienceHandler));
                 handler = outer.InnerHandler!;
             }
 

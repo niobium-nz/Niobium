@@ -20,6 +20,7 @@ namespace Niobium.SNS.Facebook
                 }
 
                 // publishTime may describe a shared original or its media.
+                (string id, string link, string caption) = PageJson.Identity(post, "id", requireNumeric: false);
                 JsonElement timestamp = post.Field("parent_publication_time");
                 if (timestamp.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                 {
@@ -39,7 +40,6 @@ namespace Niobium.SNS.Facebook
                     continue;
                 }
 
-                (string id, string link, string caption) = PageJson.Identity(post, "id");
                 (IReadOnlyList<FacebookPhoto> photos, bool unsupported) = Attachments(post);
                 results.Add(new FacebookPublication(id, published, link, caption, photos, unsupported));
             }

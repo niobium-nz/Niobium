@@ -26,7 +26,8 @@ namespace Niobium.SNS.Facebook
         IReadOnlyList<FacebookPhoto> photos, bool unsupportedMedia)
     {
         // Facebook's own outer publication ID, not a URL, media ID or provider cursor.
-        // A consumer stores PageId + Id to deduplicate across polls/providers.
+        // A consumer stores PageId + Id to deduplicate. When replacing a backend,
+        // verify ID agreement; existing ScrapeCreators feeds may contain opaque IDs.
         public string Id { get; } = id;
         public DateTimeOffset PublishedAt { get; } = publishedAt;
         public string Permalink { get; } = permalink;

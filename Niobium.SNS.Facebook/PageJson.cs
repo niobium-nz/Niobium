@@ -82,11 +82,12 @@ namespace Niobium.SNS.Facebook
             return cursor;
         }
 
-        internal static (string Id, string Link, string Caption) Identity(JsonElement post, string idField)
+        internal static (string Id, string Link, string Caption) Identity(JsonElement post, string idField, bool requireNumeric = true)
         {
             string? id = post.Text(idField);
             string? link = post.Text("url");
-            if (!IsPageId(id) || !PublicLink(link)
+            bool valid = requireNumeric ? IsPageId(id) : !string.IsNullOrWhiteSpace(id);
+            if (!valid || !PublicLink(link)
                 || post.Field("text").ValueKind is not (JsonValueKind.String or JsonValueKind.Null or JsonValueKind.Undefined))
             {
                 throw new FacebookReadException(FacebookReadFailure.Response);

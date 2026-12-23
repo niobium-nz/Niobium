@@ -31,14 +31,14 @@ the exact Page author. One timeline request per batch, including empty batches;
 there is no extra lookup for each poll. This library does not cover personal
 accounts, groups or nonpublic content.
 
-**Feed contract:** The adapters supply only a verified outer post ID and its
+**Feed contract:** The adapters supply only a outer post ID and its
 publication timestamp. A missing timestamp increments `UnverifiedTimes`; it is
 not inferred from media or a shared original. Photo order follows the provider;
 link previews, video thumbnails and shared-original photos are not downloaded.
 Unsupported attachments are marked, and image downloads allow only bounded
 JPEG/PNG from validated Facebook CDN URLs with no API key. Actual photo resolution
 and availability may differ by provider. Repeated posts can appear across pages;
-deduplicate by Facebook Page ID and numeric publication ID, never by permalink,
+deduplicate by Facebook Page ID and publication ID, never by permalink,
 caption, media, cursor or provider label. Each enumeration starts with a fresh
 cursor; provider cursors are not persisted, expose only `HasMore`, and a cycle
 fails the read.
@@ -47,10 +47,11 @@ fails the read.
 consumers. To opt in, replace the package and imports with
 `Niobium.SNS.Facebook`, choose `FacebookPageProvider.ScrapeCreators` for the
 first rollout if retaining the existing provider, and retain the same configured
-Page IDs and checks. The new library intentionally requires a numeric post ID;
-the old package did not enforce that, so validate any existing opaque IDs and
-compare a bounded sample of stored/read pairs before switching providers on an
-active route. ID agreement for the supported fixture is not live equivalence.
+Page IDs and checks. ScrapeCreators keeps the same publication ID it has always
+returned; LurkAPI supplies a numeric ID. Before changing providers on an active
+route, compare a bounded sample of stored/read pairs, including any opaque IDs or
+reels, so historical deliveries aren't re-keyed. ID agreement in a fixture is
+not a claim of live equivalence.
 Do not reset persisted deduplication on a backend switch.
 
 Provider reference: [ScrapeCreators posts](https://docs.scrapecreators.com/v1/facebook/profile/posts/),
