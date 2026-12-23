@@ -6,7 +6,7 @@ This guide describes the [inspected framework baseline](README.md#evidence-basel
 
 | Credential | Purpose | Validation/enforcement boundary |
 | --- | --- | --- |
-| Niobium ID token | Identity evidence presented to an application for access-token exchange | `PrincipalParser.ParseIDPrincipalAsync` uses the configured RSA public key, issuer and supplied audience. |
+| Niobium ID token | Identity evidence presented to an application for access-token exchange | For v5 application-token exchange, `PrincipalParser.ParseIdentityAssertionAsync` validates the configured issuer, signed subject and exact selected application. Other legacy call sites are distinct. |
 | Niobium application access token | Application principal, roles and entitlement claims | `PrincipalParser.ParseAsync` uses the application's symmetric secret, issuer and audience. Endpoint policy must still bind the principal to the requested action/resource. |
 | Resource token | Delegated direct access to an Azure Table, Blob container or Service Bus queue | `IResourceControl` authorizes a grant; `ISignatureIssuer` signs a backend credential. The backend enforces that credential's scope. This is not another Niobium JWT. |
 | Azure service-principal/managed-identity access token | Server-to-service authentication | Backend or target service policy. Not interchangeable with a Niobium application access token. |
@@ -16,13 +16,9 @@ The framework contains identity client/exchange support and token-building primi
 
 ## ID token to access token
 
-The source exchange is being replaced with the breaking RFC 8693 contract
-described in [RFC 8693 exchange](rfc8693-exchange.md). The paragraphs below
-describe the previous published baseline, not the new source wire protocol.
+The v5 application exchange uses form-encoded POST to `/token` and returns OAuth JSON with no-store, not an Authorization response header. The earlier GET/header dialect is historical; update both the published UI client and the host instead of restoring GET. See [the exchange guide, ownership decision and adoption gaps](rfc8693-exchange.md#one-service-endpoint-one-shared-exchange-implementation).
 
-[AccessTokenMiddleware](../Niobium.Platform.Identity/AccessTokenMiddleware.cs) intercepts the configured access-token path, default `/token`. The client [IdentityService](../Niobium.Channel.Identity/IdentityService.cs) sends a GET with the ID token in `Authorization: Bearer <ID-token>`.
-
-The middleware validates the ID token using `IDTokenAudience`, then requires GUID values for `ClaimTypes.Sid` (user) and `ClaimTypes.GroupSid` (tenant). It loads the application's role record, starts with `DefaultRole`, adds stored roles, asks registered `IEntitlementDescriptor` implementations for grants, groups resource claims, and calls `ITokenBuilder`.
+[AccessTokenMiddleware](../Niobium.Platform.Identity/AccessTokenMiddleware.cs) validates the assertion for the registered application, loads the default and assigned roles, evaluates the configured resource entitlement descriptors, groups their grants and calls `ITokenBuilder`. A descriptor describes a grant, not an authorization to issue a token.
 
 The [Role model](../Niobium.Platform.Identity/Role.cs) maps tenant to PartitionKey and user to RowKey. Roles are stored as a comma-separated string; its mutation methods uppercase assigned roles. Default-role and descriptor comparisons have their own casing behavior. Use a consistent role vocabulary and test the exact stored and configured strings. Do not assume all role matching is case-insensitive.
 
@@ -37,16 +33,15 @@ roles or adding authority. Endpoint action/tenant checks remain necessary.
 one and multiple roles, the single-role wire shape, unassigned-role denial and
 wrong issuer/audience/key rejection through the actual builder/parser pair.
 
-This correction still requires reviewed publication and consumer adoption.
-Published `Niobium.Platform.Identity` 4.2.70 was independently reproduced failing
+Historical baseline: published `Niobium.Platform.Identity` 4.2.70 was independently reproduced failing
 with two roles: its dictionary insertion uses the same claim key twice. A source
-merge alone does not correct applications that still consume that package.
+merge alone does not correct applications that still consume that package. Check the version actually consumed.
 
-The exchange result is an `Authorization` **response header**, not an OAuth-style JSON response. [DeliverToken](../Niobium.Platform.Identity/HttpRequestExtensions.cs) also exposes that header for cross-origin access. The host still needs the appropriate origin/CORS policy. It should explicitly prevent caching of credential responses and redact headers; the helper itself does not establish all of those controls.
+The old `DeliverToken` helper and the separately deployed Identity login/challenge flow do not define v5 application exchange. Browser callers must parse the JSON response and use the correct origin/CORS policy.
 
 ### Validation parameters and lifetime
 
-[PrincipalParser](../Niobium.Platform.Identity/PrincipalParser.cs) requires a signed token and expiration, validates lifetime and issuer, and uses a five-minute clock skew. Audience validation is enabled when a nonblank audience is supplied; a blank audience disables it. Both the ID-token entry point and ordinary access-token options therefore need deliberate audience configuration.
+For v5 exchange, [`ParseIdentityAssertionAsync`](../Niobium.Platform.Identity/PrincipalParser.cs) requires a signed, unexpired assertion from the configured issuer, one exact expected application audience, one user and a matching application claim; skew is one minute. The ordinary bearer parser is a separate path with five-minute skew and a required access-token audience. Do not use legacy parser defaults to infer the exchange contract.
 
 [IdentityServiceOptions](../Niobium.Platform.Identity/IdentityServiceOptions.cs) defaults `TokenValidity` to eight hours. That is the token builder's configured lifetime, not a universal policy for tokens issued by a separately deployed identity provider. [Constants](../Niobium.Identity/Constants.cs) provide generic default issuer/audience strings; do not treat defaults as sufficient isolation between applications or environments.
 
