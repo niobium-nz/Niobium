@@ -13,6 +13,8 @@
         public const string DefaultRole = "User";
 
         public const string ClaimKeyPrefix = "NB-";
+        /// <summary>Signed public resource marker on ordinary application exchange tokens, not delegated scope grants.</summary>
+        public const string ApplicationExchangeResourceClaim = ClaimKeyPrefix + "ApplicationExchangeResource";
         public const string IDTokenHeaderKey = "X-IDT";
     }
 }

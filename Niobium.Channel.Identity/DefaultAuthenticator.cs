@@ -11,7 +11,7 @@ namespace Niobium.Channel.Identity
         IOptions<IdentityServiceOptions> options,
         IdentityService identityService,
         Lazy<IEnumerable<IDomainEventHandler<IAuthenticator>>> eventHandlers)
-        : IAuthenticator, IAsyncDisposable
+        : IVerifiedIdentityAuthenticator, IAsyncDisposable
     {
         private static readonly Dictionary<string, StorageSignature> emptyResourceToken = [];
         private readonly SemaphoreSlim initializationLock = new(1, 1);
@@ -19,7 +19,7 @@ namespace Niobium.Channel.Identity
         private bool isInitialized;
         private static string? savedIDToken;
         private static string? savedAccessToken;
-        private readonly Dictionary<string, StorageSignature> signatures = emptyResourceToken;
+        private readonly Dictionary<string, StorageSignature> signatures = [];
 
         public JsonWebToken? IDToken { get; private set; }
 
@@ -115,10 +115,45 @@ namespace Niobium.Channel.Identity
             }
         }
 
+        /// <summary>
+        /// Exchanges an assertion before saving any login state. A registration-required
+        /// response leaves the caller free to register and exchange its same assertion.
+        /// It never saves a pending registration assertion or another user's prior grant.
+        /// </summary>
+        public async Task<LoginResult> CompleteLoginAsync(string identityAssertion, bool remember, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(identityAssertion);
+            await InitializeAsync();
+            try
+            {
+                AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(identityAssertion, cancellationToken);
+                if (result.Token == null)
+                {
+                    await LogoutAsync(cancellationToken);
+                    return new LoginResult { IsSuccess = false, OAuthError = result.OAuthError };
+                }
+
+                // Always clear prior resource-token state before adopting a different login.
+                await LogoutAsync(cancellationToken);
+                await InitializeIDTokenAsync(identityAssertion, remember);
+                await InitializeAccessTokenAsync(result.Token, remember);
+                bool success = await GetAuthenticateStatus(cancellationToken);
+                await OnAuthenticationUpdated(success, cancellationToken);
+                return new LoginResult { IsSuccess = success };
+            }
+            catch (Exception)
+            {
+                await LogoutAsync(cancellationToken);
+                throw;
+            }
+        }
+
         public async Task LogoutAsync(CancellationToken cancellationToken = default)
         {
             await InitializeAsync();
             await InitializeIDTokenAsync(null, false);
+            await InitializeAccessTokenAsync(null, false);
+            await InitializeResourceTokensAsync(emptyResourceToken, false);
             await OnAuthenticationUpdated(false, cancellationToken);
         }
 

@@ -31,6 +31,9 @@
         /// <summary>Registered public client ID; defaults to the configured application GUID.</summary>
         public string? TokenExchangeClientId { get; set; }
 
+        /// <summary>Optional registered-application selector header used on application exchange; value is the configured App GUID.</summary>
+        public string? TokenExchangeApplicationHeader { get; set; }
+
         /// <summary>Browser transport hook. The host must configure the request not to follow redirects.</summary>
         public Action<HttpRequestMessage>? ConfigureBrowserTokenExchangeRequest { get; set; }
 

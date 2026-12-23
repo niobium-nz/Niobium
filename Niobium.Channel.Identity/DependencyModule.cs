@@ -69,6 +69,8 @@ namespace Niobium.Channel.Identity
             services.AddTransient<ICommand<LoginCommandParameter, LoginResult>, LoginCommand>();
             services.AddTransient<ICommand<TOTPLoginCommandParameter, LoginResult>, TOTPLoginCommand>();
             services.AddSingleton<IAuthenticator, DefaultAuthenticator>();
+            services.AddSingleton<IVerifiedIdentityAuthenticator>(sp =>
+                (IVerifiedIdentityAuthenticator)sp.GetRequiredService<IAuthenticator>());
             return services;
         }
     }
