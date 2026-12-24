@@ -1,10 +1,35 @@
+using System.Net;
 using System.Text.Json;
 
 namespace Niobium.WhatsApp.Waha
 {
-    internal sealed class WahaReader(HttpClient client, string key) : WahaSession(client, key), IWahaReader
+    internal sealed class WahaReader(HttpClient client, string key) : WahaSession(client, key), IWahaReader, IWahaReaderSessionEvidence
     {
         private readonly object binding = new();
+
+        public async Task<WahaReaderSessionObservation> ObserveAccountAsync(string expectedFingerprint, CancellationToken token = default)
+        {
+            WahaRetainedTransport.RequireDigest(expectedFingerprint);
+            await VerifyRuntimeAsync(token);
+            var state = await GetStatusAsync(token);
+            if (state is not (WahaSessionState.Working or WahaSessionState.ScanQrCode))
+                return new(state, false);
+
+            // Only the selected local session's own metadata is read. If the
+            // engine no longer exposes its identity (often at QR-needed),
+            // record the account as unverified; never infer it from a slot.
+            async Task<bool> ExactAccountAsync()
+            {
+                var (status, me) = await GroupJsonAsync(HttpMethod.Get, "sessions/default/me", null, token);
+                return status == HttpStatusCode.OK && me.Text("id") is string id
+                    && WahaRetainedTransport.Participant(id)
+                    && WahaRetainedTransport.AccountFingerprint(id) == expectedFingerprint;
+            }
+
+            if (!await ExactAccountAsync() || await GetStatusAsync(token) != state || !await ExactAccountAsync())
+                return new(WahaSessionState.Unavailable, false);
+            return new(state, true);
+        }
 
         public WahaMessage? ReadMessage(ReadOnlyMemory<byte> json, string expectedGroup)
         {

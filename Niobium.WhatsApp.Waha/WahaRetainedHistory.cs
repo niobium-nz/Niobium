@@ -46,7 +46,7 @@ namespace Niobium.WhatsApp.Waha
             var (status, me)=await GroupJsonAsync(HttpMethod.Get,"sessions/default/me",null,token);
             string? id=me.Text("id");
             if(status!=HttpStatusCode.OK || id==null || !Participant(id)
-                || Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Normalize(id)))) != fingerprint)
+                || AccountFingerprint(id) != fingerprint)
                 throw new WahaException();
         }
         internal static void RequireDigest(string digest)
@@ -55,6 +55,11 @@ namespace Niobium.WhatsApp.Waha
                 throw new ArgumentException("Expected verified account or operation fingerprint.");
         }
         internal static bool Participant(string value)=>Regex.IsMatch(value,@"\A[0-9]{1,32}@(lid|c\.us|s\.whatsapp\.net)\z");
+        internal static string AccountFingerprint(string value)
+        {
+            if (!Participant(value)) throw new WahaException();
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Normalize(value))));
+        }
         private static string Normalize(string value)=>value.EndsWith("@s.whatsapp.net",StringComparison.Ordinal)
             ? value[..^"@s.whatsapp.net".Length]+"@c.us" : value;
 
