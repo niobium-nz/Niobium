@@ -9,9 +9,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Niobium.Messaging.Dapr
 {
+    /// <summary>One exact producer application and publisher-side component pair.</summary>
+    public sealed record DaprPublisherSource(string AppId, string Component);
+
     public static class DaprQueueEndpoints
     {
         private const string Callback = "/dapr/receive";
+        private const int MaximumPublisherSources = 16;
 
         /// <summary>Map a single private Dapr queue subscription and its HTTP callback.</summary>
         public static void MapDaprQueue<T>(this IEndpointRouteBuilder app, DaprQueue<T> queue,
@@ -20,13 +24,47 @@ namespace Niobium.Messaging.Dapr
             ArgumentNullException.ThrowIfNull(queue);
             ArgumentException.ThrowIfNullOrWhiteSpace(publisherAppId);
             DaprQueue<T>.ValidateSegment(publisherComponent);
+            MapQueue(app, queue, new HashSet<DaprPublisherSource> { new(publisherAppId, publisherComponent) });
+        }
 
+        /// <summary>Map one private subscription admitting explicitly configured publisher pairs.</summary>
+        public static void MapDaprQueue<T>(this IEndpointRouteBuilder app, DaprQueue<T> queue,
+            IReadOnlyList<DaprPublisherSource> publishers) where T : class
+        {
+            ArgumentNullException.ThrowIfNull(queue);
+            ArgumentNullException.ThrowIfNull(publishers);
+            int count = publishers.Count;
+            if (count is <= 0 or > MaximumPublisherSources)
+            {
+                throw new ArgumentException("Expected one to sixteen publisher pairs.", nameof(publishers));
+            }
+
+            // Copy the complete allowlist at registration. Never match app ID and component independently.
+            HashSet<DaprPublisherSource> selected = new();
+            for (int index = 0; index < count; index++)
+            {
+                DaprPublisherSource source = publishers[index];
+                ArgumentNullException.ThrowIfNull(source);
+                DaprQueue<T>.ValidateSegment(source.AppId);
+                DaprQueue<T>.ValidateSegment(source.Component);
+                if (!selected.Add(source))
+                {
+                    throw new ArgumentException("Duplicate publisher pair.", nameof(publishers));
+                }
+            }
+
+            MapQueue(app, queue, selected);
+        }
+
+        private static void MapQueue<T>(IEndpointRouteBuilder app, DaprQueue<T> queue,
+            HashSet<DaprPublisherSource> publishers) where T : class
+        {
             app.MapGet("/dapr/subscribe", (HttpContext context) => IsLocal(context)
                 ? Results.Json(new[] { new { pubsubname = queue.Component, topic = queue.Name, route = Callback } }, DaprJson.Options)
                 : Results.StatusCode(StatusCodes.Status403Forbidden));
 
             Func<HttpContext, Task<IResult>> receive = context =>
-                ReceiveAsync(context, queue, publisherAppId, publisherComponent);
+                ReceiveAsync(context, queue, publishers);
             app.MapPost(Callback, receive).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
         }
 
@@ -34,7 +72,7 @@ namespace Niobium.Messaging.Dapr
             context.Connection.RemoteIpAddress is IPAddress ip && IPAddress.IsLoopback(ip);
 
         private static async Task<IResult> ReceiveAsync<T>(HttpContext context, DaprQueue<T> queue,
-            string publisherAppId, string publisherComponent) where T : class
+            HashSet<DaprPublisherSource> publishers) where T : class
         {
             if (!IsLocal(context))
             {
@@ -54,8 +92,8 @@ namespace Niobium.Messaging.Dapr
 
                 // Dapr reports the producer's component, which can differ from the local binding.
                 if (envelope is not { SpecVersion: "1.0", Type: "com.dapr.event.sent", Data.ValueKind: JsonValueKind.Object }
-                    || string.IsNullOrWhiteSpace(envelope.Id) || envelope.Source != publisherAppId
-                    || envelope.PubsubName != publisherComponent || envelope.Topic != queue.Name
+                    || string.IsNullOrWhiteSpace(envelope.Id)
+                    || !publishers.Contains(new(envelope.Source, envelope.PubsubName)) || envelope.Topic != queue.Name
                     || envelope.DataBase64.ValueKind != JsonValueKind.Undefined
                     || !IsJsonData(envelope.DataContentType))
                 {

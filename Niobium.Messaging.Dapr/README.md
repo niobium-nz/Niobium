@@ -28,6 +28,21 @@ app.MapDaprQueue(new DaprQueue<DispatchPostCommand>("dispatcher-bus"),
     publisherAppId: "edge", publisherComponent: "edge-bus");
 ```
 
+For an explicitly configured recovery publisher, use the additive overload with
+one to sixteen exact app ID/component pairs:
+
+```csharp
+app.MapDaprQueue(new DaprQueue<DispatchPostCommand>("dispatcher-bus"),
+    [new("edge", "edge-bus"), new("dispatcher-recovery", "recovery-bus")]);
+```
+
+This still advertises one subscription. The receiver snapshots the pair list at
+registration, rejects duplicate or invalid literal names, and matches the pair
+exactly (case-sensitive), not each field independently. The original two-string
+overload remains unchanged. Both forms only check routing metadata;
+restrict actual queue writers with the existing trusted producer grants and
+component scopes. Do not use this list as identity authentication.
+
 Discovery at `/dapr/subscribe` advertises the local component. The callback at `/dapr/receive` checks the producer's app ID and component, queue, event shape and JSON object before resolving the handler. Contracts use case-sensitive web JSON names. Declare required fields and validate business invariants in the consumer. Keep the complete callback within 256 KiB and respect the broker's smaller usable payload budget.
 
 Only a successful handler return with a live cancellation token yields `SUCCESS`. Throw on a failed or uncertain operation. Malformed events and handler failures yield `RETRY` when a response can be written. The adapter never acknowledges through disposal. Broker settlement and downstream receipt need independent evidence.
