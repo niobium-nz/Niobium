@@ -27,6 +27,14 @@ namespace Niobium.WhatsApp.Waha
         public static IServiceCollection AddWahaGroupAdmin(this IServiceCollection services, string apiKey, int port = 3000) =>
             AddClient<IWahaGroupAdmin>(services, apiKey, port, (client, key) => new WahaGroupAdmin(client, key));
 
+        /// <summary>Dedicated existing-link invitation runtime only; no generic sender or lifecycle interface.</summary>
+        public static IServiceCollection AddWahaExistingLinkInvitation(this IServiceCollection services,string apiKey,string slot,int port=3000)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(slot, @"\Aim-[a-f0-9]{32}\z"))
+                throw new ArgumentException("Expected an exact named owning session.");
+            return AddClient<IWahaExistingLinkInvitation>(services,apiKey,port,(client,key)=>new WahaExistingLinkInvitation(client,key,slot));
+        }
+
         private static IServiceCollection AddClient<T>(IServiceCollection services, string apiKey, int port,
             Func<HttpClient, string, T> create) where T : class
         {
@@ -37,6 +45,11 @@ namespace Niobium.WhatsApp.Waha
             {
                 throw new ArgumentException("Invalid WAHA API key format.", nameof(apiKey));
             }
+
+            if (services.Any(d=>d.ServiceType==typeof(IWahaExistingLinkInvitation))
+                || typeof(T)==typeof(IWahaExistingLinkInvitation)&&services.Any(d=>d.ServiceType==typeof(IWahaReader)
+                    ||d.ServiceType==typeof(IWahaSender)||d.ServiceType==typeof(IWahaReceiptSender)||d.ServiceType==typeof(IWahaGroupAdmin)))
+                throw new InvalidOperationException("Existing-link invitation requires a dedicated owning runtime.");
 
             if (services.Any(d => d.ServiceType == typeof(IWahaGroupAdmin))
                 || (typeof(T) == typeof(IWahaGroupAdmin) && services.Any(d =>
