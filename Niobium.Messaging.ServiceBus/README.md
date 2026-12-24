@@ -64,3 +64,21 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+### Explicit read-only dead-letter inspection
+
+For Basic-tier operational inspection, construct ServiceBusDeadLetterInspector
+with an already authorized Azure Service Bus client, exact namespace and one
+configured queue. The Inspector opens a fresh DeadLetter subqueue receiver
+and uses only PeekMessagesAsync with an inclusive sequence cursor, a maximum
+of 50 messages and a 20-second cancellation budget. It does not receive or
+lock messages, settle them, send, forward, or purge. It avoids the ordinary
+broker receiver cache because main queues and DLQs are distinct.
+
+The result holds raw body memory for trusted application-side identification;
+do not log or expose bodies/reason text. Original broker MessageId is hashed
+and distinct from the application business ID. A short or empty page is not
+proof of permanent absence. The caller owns the ServiceBusClient and must
+provide an environment-scoped Data Receiver identity and an authorized
+operator boundary. There is intentionally no automatic DI registration or
+redrive API.

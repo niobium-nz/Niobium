@@ -10,6 +10,7 @@
     <ProjectReference Include="../../Niobium.Facebook.ScrapeCreators/Niobium.Facebook.ScrapeCreators.csproj" />
     <ProjectReference Include="../../Niobium.File.Blob/Niobium.File.Blob.csproj" />
     <ProjectReference Include="../../Niobium.Messaging.Dapr/Niobium.Messaging.Dapr.csproj" />
+    <ProjectReference Include="../../Niobium.Messaging.ServiceBus/Niobium.Messaging.ServiceBus.csproj" />
     <ProjectReference Include="../../Niobium.Platform/Niobium.Platform.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Identity/Niobium.Platform.Identity.csproj" />
     <ProjectReference Include="../../Niobium.Channel.Identity/Niobium.Channel.Identity.csproj" />
