@@ -24,6 +24,9 @@ namespace Niobium.WhatsApp.Waha
             return services.AddTransient<IWahaReceiptSender>(provider => (IWahaReceiptSender)provider.GetRequiredService<IWahaSender>());
         }
 
+        public static IServiceCollection AddWahaGroupAdmin(this IServiceCollection services, string apiKey, int port = 3000) =>
+            AddClient<IWahaGroupAdmin>(services, apiKey, port, (client, key) => new WahaGroupAdmin(client, key));
+
         private static IServiceCollection AddClient<T>(IServiceCollection services, string apiKey, int port,
             Func<HttpClient, string, T> create) where T : class
         {
@@ -33,6 +36,13 @@ namespace Niobium.WhatsApp.Waha
             if (apiKey.Any(c => c is < '!' or > '~'))
             {
                 throw new ArgumentException("Invalid WAHA API key format.", nameof(apiKey));
+            }
+
+            if (services.Any(d => d.ServiceType == typeof(IWahaGroupAdmin))
+                || (typeof(T) == typeof(IWahaGroupAdmin) && services.Any(d =>
+                    d.ServiceType == typeof(IWahaReader) || d.ServiceType == typeof(IWahaSender) || d.ServiceType == typeof(IWahaReceiptSender))))
+            {
+                throw new InvalidOperationException("Group administration must own a separate WAHA runtime.");
             }
 
             if (services.Any(d => d.ServiceType == typeof(T)))

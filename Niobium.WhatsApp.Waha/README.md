@@ -62,3 +62,39 @@ and [in-memory store](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9
 The text request DTO exposes an optional generated message ID, while the image
 request DTO does not. The receipt interface deliberately sends neither: it
 cannot claim idempotent submission or pre-assign a verified identity to both.
+
+### Separate group-administration operator
+
+Only a separately configured, independently verified owning admin runtime can
+opt into `AddWahaGroupAdmin` / `IWahaGroupAdmin`. The interface cannot send
+messages, pair, start, stop, or change unrelated group settings. It is not
+registered alongside the Reader or Sender. The app must authorize the exact
+group and participants, independently confirm the account's current administrator
+role and group access, and reconcile after uncertainty; this library is not a
+moderation policy or a grant of permissions.
+
+For pinned WAHA Core NOWEB 2026.11.1, read participants with the normalized v2
+contract and pending join requests through their list endpoint. Return opaque
+participant IDs, optional provider-reported phone identifiers, roles and request
+metadata; an unavailable timestamp (provider zero) stays unknown. Approve and
+remove use only the exact supplied participant IDs, maximum 20 per call.
+No add, reject, promote, bulk catch-all or automatic retry is exposed. Reads
+fail closed on malformed/duplicate identities and exceedance of the bounded
+response inventory (1024 records; underlying JSON body cap 256 KiB). Mutation
+results are returned in input order; accepted requires an explicit matching
+provider identity and positive result, 4xx per-participant refusal is denied,
+missing/ambiguous/uncertain results are unknown. Whole-request 401/403 is an
+explicit refusal, not a diagnosis of why permission was refused. Unknown results
+must not be automatically repeated. The only identity equivalence is the
+documented same-prefix raw phone-JID suffix conversion; opaque LID and optional
+phone alias are never inferred to be equivalent; raw result identity is preserved.
+
+Evidence: [official group API](https://waha.devlike.pro/docs/how-to/groups/),
+[pinned controller](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/api/groups.controller.ts),
+[pinned NOWEB implementation](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts),
+[pinned normalization](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/groups.noweb.ts)
+and [pinned raw Baileys result shape](https://github.com/devlikeapro/Baileys/blob/1b2092437dac51c71a91ecfffa35973256e0bd72/src/Socket/groups.ts).
+This is an offline typed contract, not proof of admin capability on any particular
+account. The existing private relay supervisor must not be expanded to expose
+these paths. Any controlled TEST approve/remove and actual per-participant
+readback require separate authorization and verification, not fixture evidence.
