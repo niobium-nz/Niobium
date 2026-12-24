@@ -24,6 +24,14 @@ namespace Niobium.WhatsApp.Waha
             return services.AddTransient<IWahaReceiptSender>(provider => (IWahaReceiptSender)provider.GetRequiredService<IWahaSender>());
         }
 
+        // Only selected role-local opt-in registration. No history operation
+        // is added to the existing reader/sender or group-admin interfaces.
+        public static IServiceCollection AddWahaRetainedReaderHistory(this IServiceCollection services,string apiKey,int port=3000) =>
+            AddClient<IWahaRetainedReaderHistory>(services,apiKey,port,(client,key)=>new WahaRetainedReaderHistory(client,key));
+
+        public static IServiceCollection AddWahaRetainedTargetHistory(this IServiceCollection services,string apiKey,int port=3000) =>
+            AddClient<IWahaRetainedTargetHistory>(services,apiKey,port,(client,key)=>new WahaRetainedTargetHistory(client,key));
+
         public static IServiceCollection AddWahaGroupAdmin(this IServiceCollection services, string apiKey, int port = 3000) =>
             AddClient<IWahaGroupAdmin>(services, apiKey, port, (client, key) => new WahaGroupAdmin(client, key));
 
@@ -38,9 +46,16 @@ namespace Niobium.WhatsApp.Waha
                 throw new ArgumentException("Invalid WAHA API key format.", nameof(apiKey));
             }
 
+            bool historyReader = typeof(T) == typeof(IWahaRetainedReaderHistory);
+            bool historyTarget = typeof(T) == typeof(IWahaRetainedTargetHistory);
+            if ((historyReader && services.Any(d=>d.ServiceType==typeof(IWahaRetainedTargetHistory)||d.ServiceType==typeof(IWahaSender)))
+                || (historyTarget && services.Any(d=>d.ServiceType==typeof(IWahaRetainedReaderHistory)||d.ServiceType==typeof(IWahaReader)))
+                || (typeof(T)==typeof(IWahaReader) && services.Any(d=>d.ServiceType==typeof(IWahaRetainedTargetHistory)))
+                || (typeof(T)==typeof(IWahaSender) && services.Any(d=>d.ServiceType==typeof(IWahaRetainedReaderHistory))))
+                throw new InvalidOperationException("History reader and sender must own distinct roles.");
             if (services.Any(d => d.ServiceType == typeof(IWahaGroupAdmin))
                 || (typeof(T) == typeof(IWahaGroupAdmin) && services.Any(d =>
-                    d.ServiceType == typeof(IWahaReader) || d.ServiceType == typeof(IWahaSender) || d.ServiceType == typeof(IWahaReceiptSender))))
+                    d.ServiceType == typeof(IWahaReader) || d.ServiceType == typeof(IWahaSender) || d.ServiceType == typeof(IWahaReceiptSender) || d.ServiceType == typeof(IWahaRetainedReaderHistory) || d.ServiceType == typeof(IWahaRetainedTargetHistory))))
             {
                 throw new InvalidOperationException("Group administration must own a separate WAHA runtime.");
             }
