@@ -33,3 +33,32 @@ Pass a bounded incoming event and the configured source group to `IWahaReader.Re
 After checking the allowed destination, session ownership and readiness, call `IWahaSender.SendTextAsync` or `SendImageAsync`. Images use inline base64 and the supplied caption. A send requires a provider key identifying the expected group, the sending account's action and a nonempty message ID. Recipient delivery still needs independent evidence.
 
 The clients disable redirects, cookies, proxies, standard HTTP resilience handlers and factory request logging. Keep tracing, network diagnostics, vendor logs and application logs free of keys, URLs containing message identifiers, QR data, bodies and group details. A failed or cancelled operation can have an uncertain outcome. Reconcile a write before deciding whether any new action is authorized.
+
+### Receipt identity and reconciliation boundary
+
+Consumers that persist per-operation acceptance evidence can opt into
+`AddWahaReceiptSender` and inject `IWahaReceiptSender` (the normal
+`IWahaSender` remains available). Both receipt methods preserve the selected
+NOWEB text/image requests and validate the returned raw message key just as
+the original methods do: expected group, fromMe true, nonempty provider ID.
+The receipt exposes only the SHA-256 of the schema-tagged group + opaque ID
+tuple. It confirms provider acceptance, not delivery to a recipient, and does
+not imply a lost response can be reconciled.
+
+The 2026.11.1 NOWEB sender uses the same socket sendMessage result for text and
+photos. History is deliberately **not** added here: the normal configuration
+disables persistent history. NOWEB's in-memory list can expose only cached
+messages, may be lost across restart, and loads the cached chat before applying
+the filter and pagination. The individual lookup requires a persistent store.
+The group message conversion derives participant identity from the message key;
+its aggregate acknowledgement uses the highest participant acknowledgement,
+not proof of all recipients. Existing callers should record history unavailable
+and apply their bounded uncertainty policy; no history-store enablement, new
+GET route, media download, retry, or claim of recipient delivery is implicit.
+
+Source evidence for this limit: [pinned NOWEB sender/options and message list](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/session.noweb.core.ts),
+[pinned message DTOs](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/structures/chatting.dto.ts)
+and [in-memory store](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/core/engines/noweb/store/NowebInMemoryStore.ts).
+The text request DTO exposes an optional generated message ID, while the image
+request DTO does not. The receipt interface deliberately sends neither: it
+cannot claim idempotent submission or pre-assign a verified identity to both.

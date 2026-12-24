@@ -12,6 +12,18 @@ namespace Niobium.WhatsApp.Waha
         public static IServiceCollection AddWahaSender(this IServiceCollection services, string apiKey, int port = 3000) =>
             AddClient<IWahaSender>(services, apiKey, port, (client, key) => new WahaSender(client, key));
 
+        // Register the same owning runtime as IWahaSender, without creating a
+        // second named HTTP client or exposing reader credentials.
+        public static IServiceCollection AddWahaReceiptSender(this IServiceCollection services, string apiKey, int port = 3000)
+        {
+            if (services.Any(d => d.ServiceType == typeof(IWahaReceiptSender)))
+            {
+                throw new InvalidOperationException("Only one local WAHA sender runtime can be registered.");
+            }
+            services.AddWahaSender(apiKey, port);
+            return services.AddTransient<IWahaReceiptSender>(provider => (IWahaReceiptSender)provider.GetRequiredService<IWahaSender>());
+        }
+
         private static IServiceCollection AddClient<T>(IServiceCollection services, string apiKey, int port,
             Func<HttpClient, string, T> create) where T : class
         {
