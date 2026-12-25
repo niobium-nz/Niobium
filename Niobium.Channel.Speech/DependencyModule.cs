@@ -5,16 +5,12 @@ namespace Niobium.Channel.Speech
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddSpeech(this IServiceCollection services, Action<IdentityServiceOptions> identityOptions)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddIdentity(identityOptions);
             services.AddSingleton<SpeechService>();

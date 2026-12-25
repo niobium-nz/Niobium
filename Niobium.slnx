@@ -39,6 +39,7 @@
   <Project Path="Niobium.Platform.Identity/Niobium.Platform.Identity.csproj" />
   <Project Path="Niobium.Platform.Notification.Apple/Niobium.Platform.Notification.Apple.csproj" />
   <Project Path="Niobium.Platform.Notification.Email.Resend/Niobium.Platform.Notification.Email.Resend.csproj" />
+  <Project Path="Niobium.Platform.Notification.Email.SendGrid/Niobium.Platform.Notification.Email.SendGrid.csproj" />
   <Project Path="Niobium.Platform.Notification.Email/Niobium.Platform.Notification.Email.csproj" />
   <Project Path="Niobium.Platform.Notification.Firebase/Niobium.Platform.Notification.Firebase.csproj" />
   <Project Path="Niobium.Platform.Notification/Niobium.Platform.Notification.csproj" />
@@ -49,6 +50,7 @@
   <Project Path="Niobium.Platform.StorageTable/Niobium.Platform.StorageTable.csproj" />
   <Project Path="Niobium.Platform/Niobium.Platform.csproj" />
   <Project Path="Niobium.Profile/Niobium.Profile.csproj" />
+  <Project Path="Niobium.SNS/Niobium.SNS.csproj" />
   <Project Path="Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj" />
   <Project Path="Niobium.WhatsApp.Waha/Niobium.WhatsApp.Waha.csproj" />
   <Folder Name="/Tests/">

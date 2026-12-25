@@ -7,14 +7,12 @@ namespace Niobium.Platform.Captcha.ReCaptcha
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static void AddCaptcha(this IHostApplicationBuilder builder)
         {
-            if (loaded)
-            {
+            if (builder.Services.IsModuleRegistered<LoadedRegistration>())
                 return;
-            }
 
             builder.Services.AddCaptcha(builder.Configuration.GetSection(nameof(CaptchaOptions)).Bind);
 
@@ -26,12 +24,8 @@ namespace Niobium.Platform.Captcha.ReCaptcha
 
         public static IServiceCollection AddCaptcha(this IServiceCollection services, Action<CaptchaOptions>? options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
 

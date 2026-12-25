@@ -98,3 +98,8 @@ This is an offline typed contract, not proof of admin capability on any particul
 account. The existing private relay supervisor must not be expanded to expose
 these paths. Any controlled TEST approve/remove and actual per-participant
 readback require separate authorization and verification, not fixture evidence.
+
+
+## Neutral SNS adoption
+
+For neutral application flows, register AddWahaSocialReader or AddWahaSocialSender in the corresponding isolated host and use the Niobium.SNS contracts. Native reader/session/admin/history/invitation operations remain explicit and separately authorized. The neutral sender only confirms provider acceptance.

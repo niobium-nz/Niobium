@@ -1,4 +1,4 @@
-﻿using Niobium.Identity;
+using Niobium.Identity;
 using System.Net;
 
 namespace Niobium.Channel.Identity
@@ -11,7 +11,9 @@ namespace Niobium.Channel.Identity
 
         public string? ChallengeSubject { get; set; }
 
-        public string? OAuthError { get; set; }
+        /// <summary>A safe machine-readable authentication failure code, when available.</summary>
+        public string? Error { get; set; }
+
 
         public HttpStatusCode StatusCode { get; set; }
     }

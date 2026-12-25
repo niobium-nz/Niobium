@@ -10,10 +10,14 @@ namespace Niobium.Platform.StorageTable
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
+        private sealed class HostRegistration { }
 
         public static void AddDatabase(this IHostApplicationBuilder builder)
         {
+            if (!builder.Services.TryBeginModuleRegistration<HostRegistration>())
+                return;
+
             builder.Services.AddDatabase(builder.Configuration.GetSection(nameof(StorageTableOptions)).Bind);
 
             bool isDevelopment = builder.Configuration.IsDevelopmentEnvironment();
@@ -25,12 +29,8 @@ namespace Niobium.Platform.StorageTable
 
         public static IServiceCollection AddDatabase(this IServiceCollection services, Action<StorageTableOptions> options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
 

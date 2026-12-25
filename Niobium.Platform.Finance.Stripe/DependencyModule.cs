@@ -6,7 +6,8 @@ namespace Niobium.Platform.Finance.Stripe
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private static readonly IErrorRetriever Errors = new InternalErrorRetriever();
+        private sealed class LoadedRegistration { }
 
         public static void AddFinance(this IHostApplicationBuilder builder)
         {
@@ -15,16 +16,12 @@ namespace Niobium.Platform.Finance.Stripe
 
         public static IServiceCollection AddFinance(this IServiceCollection services, Action<PaymentServiceOptions> options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             Niobium.Platform.Finance.DependencyModule.AddFinance(services, options);
 
-            Niobium.InternalError.Register(new InternalErrorRetriever());
+            Niobium.InternalError.Register(Errors);
 
             services.AddSingleton<ServiceManager>();
             services.AddTransient<StripeIntegration>();

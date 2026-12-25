@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.WebUtilities;
 using System.Text;
@@ -40,7 +40,7 @@ namespace Niobium.Platform.Identity
             if (!HttpMethods.IsPost(req.Method))
             {
                 context.Response.Headers.Allow = HttpMethods.Post;
-                await ErrorAsync(context, "invalid_request", StatusCodes.Status405MethodNotAllowed);
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidRequest, StatusCodes.Status405MethodNotAllowed);
                 return;
             }
             if (req.Query.Count != 0 || req.ContentLength is > MaximumBodyBytes
@@ -48,13 +48,13 @@ namespace Niobium.Platform.Identity
                 || !String.Equals(mediaType.MediaType, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
                 || (!String.IsNullOrEmpty(mediaType.CharSet) && !String.Equals(mediaType.CharSet.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase)))
             {
-                await ErrorAsync(context, "invalid_request");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidRequest);
                 return;
             }
             // This generic endpoint accepts public integrations only. A client ID is not a secret.
             if (req.Headers.ContainsKey("Authorization"))
             {
-                await ErrorAsync(context, "invalid_client");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidClient);
                 return;
             }
 
@@ -65,13 +65,13 @@ namespace Niobium.Platform.Identity
             }
             catch (Exception exception) when (exception is InvalidDataException or BadHttpRequestException or IOException or DecoderFallbackException)
             {
-                await ErrorAsync(context, "invalid_request");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidRequest);
                 return;
             }
 
             if (form.Keys.Any(OwnershipFields.Contains))
             {
-                await ErrorAsync(context, "invalid_request");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidRequest);
                 return;
             }
             if (!TokenExchangeRequest.TryParse(form, out TokenExchangeRequest? request, out string error))
@@ -84,21 +84,21 @@ namespace Niobium.Platform.Identity
             if (configured.TokenExchangeClientIds == null
                 || !configured.TokenExchangeClientIds.Contains(request.ClientId, StringComparer.Ordinal))
             {
-                await ErrorAsync(context, "invalid_client");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidClient);
                 return;
             }
             string resource = configured.TokenExchangeResource ?? configured.AccessTokenAudience;
             if (!TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
                 || !String.Equals(request.Resource, resource, StringComparison.Ordinal))
             {
-                await ErrorAsync(context, "invalid_target");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidTarget);
                 return;
             }
             // Existing application roles and resource entitlements are not OAuth scopes.
             // A service-specific authorization server must own its scope-aware issuance.
             if (request.Scope != null)
             {
-                await ErrorAsync(context, "invalid_scope");
+                await ErrorAsync(context, TokenExchangeErrorCodes.InvalidScope);
                 return;
             }
 
@@ -106,7 +106,10 @@ namespace Niobium.Platform.Identity
             if (applicationAudience == null || configured.TokenExchangeSubjectTokenMaximumLength <= 0
                 || request.SubjectToken.Length > configured.TokenExchangeSubjectTokenMaximumLength)
             {
-                await ErrorAsync(context, "invalid_grant");
+                // An unknown selector/oversized assertion is a request error. It is
+                // not proof that a previously established client session is invalid.
+                await ErrorAsync(context, configured.UseRfc8693SubjectTokenErrors
+                    ? TokenExchangeErrorCodes.InvalidRequest : TokenExchangeErrorCodes.InvalidGrant);
                 return;
             }
 
@@ -117,13 +120,13 @@ namespace Niobium.Platform.Identity
             }
             catch (Niobium.ApplicationException)
             {
-                await ErrorAsync(context, "invalid_grant");
+                await SubjectRejectedAsync(context, configured);
                 return;
             }
             if (!principal.TryGetClaim(ClaimTypes.Sid, out Guid user)
                 || !principal.TryGetClaim(ClaimTypes.GroupSid, out Guid tenant))
             {
-                await ErrorAsync(context, "invalid_grant");
+                await SubjectRejectedAsync(context, configured);
                 return;
             }
 
@@ -136,9 +139,9 @@ namespace Niobium.Platform.Identity
                 if (result != TokenExchangeEligibility.Eligible)
                 {
                     if (result == TokenExchangeEligibility.Unavailable)
-                        await ErrorAsync(context, "temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+                        await ErrorAsync(context, TokenExchangeErrorCodes.TemporarilyUnavailable, StatusCodes.Status503ServiceUnavailable);
                     else
-                        await ErrorAsync(context, result == TokenExchangeEligibility.RegistrationRequired ? "registration_required" : "invalid_grant");
+                        await ErrorAsync(context, result == TokenExchangeEligibility.RegistrationRequired ? TokenExchangeErrorCodes.RegistrationRequired : TokenExchangeErrorCodes.InvalidGrant);
                     return;
                 }
             }
@@ -252,10 +255,16 @@ namespace Niobium.Platform.Identity
             return new FormCollection(await reader.ReadFormAsync(cancellationToken));
         }
 
-        private static Task ErrorAsync(HttpContext context, string error, int status = StatusCodes.Status400BadRequest)
+        private static Task SubjectRejectedAsync(HttpContext context, IdentityServiceOptions configured)
+            => configured.UseRfc8693SubjectTokenErrors
+                ? ErrorAsync(context, TokenExchangeErrorCodes.InvalidRequest, reason: TokenExchangeErrorReasons.InvalidSubjectToken)
+                : ErrorAsync(context, TokenExchangeErrorCodes.InvalidGrant);
+
+        private static Task ErrorAsync(HttpContext context, string error, int status = StatusCodes.Status400BadRequest,
+            string? reason = null)
         {
             context.Response.StatusCode = status;
-            return context.Response.WriteAsJsonAsync(new TokenExchangeError { Error = error }, context.RequestAborted);
+            return context.Response.WriteAsJsonAsync(new TokenExchangeError { Error = error, Reason = reason }, context.RequestAborted);
         }
     }
 }

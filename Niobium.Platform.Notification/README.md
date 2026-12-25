@@ -5,7 +5,7 @@ Niobium.Platform.Notification provides a unified abstraction and infrastructure 
 ## What is this project about?
 - Defines interfaces and base types for notification channels and services (email, SMS, push, etc.).
 - Implements channel repositories, notification context, and template management.
-- Provides integration with providers like SendGrid for email and supports SMS and push notifications.
+- Defines neutral contracts and shared channel behavior. Vendor integrations belong to separately referenced adapters.
 - Includes a DI dependency module for easy registration and extension.
 - Used by Niobium.* and consumer projects to standardize and extend notification delivery.
 
@@ -46,7 +46,7 @@ services.AddCodPlatformNotification(options =>
 
 ### 4. Email, SMS, and Push Integration
 - **Email:**
-  Use built-in SendGrid integration or extend with your own provider.
+  Use the shared EmailNotificationChannel and select a separate provider package (e.g. Niobium.Platform.Notification.Email.SendGrid) only at composition.
 - **SMS:**
   Use `SMSNotificationChannel` and related types for SMS delivery.
 - **Push:**

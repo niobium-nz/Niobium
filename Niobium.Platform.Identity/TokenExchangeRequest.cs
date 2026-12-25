@@ -19,7 +19,7 @@ namespace Niobium.Platform.Identity
         public static bool TryParse(IFormCollection form, [NotNullWhen(true)] out TokenExchangeRequest? request, out string error)
         {
             request = null;
-            error = "invalid_request";
+            error = TokenExchangeErrorCodes.InvalidRequest;
             if (form.Any(field => field.Value.Count != 1))
                 return false;
 
@@ -30,7 +30,7 @@ namespace Niobium.Platform.Identity
                 return false;
             if (grantType != TokenExchangeProtocol.GrantType)
             {
-                error = "unsupported_grant_type";
+                error = TokenExchangeErrorCodes.UnsupportedGrantType;
                 return false;
             }
 
@@ -47,13 +47,13 @@ namespace Niobium.Platform.Identity
 
             if (Value("client_secret") != null || Value("client_assertion") != null || Value("client_assertion_type") != null)
             {
-                error = "invalid_client";
+                error = TokenExchangeErrorCodes.InvalidClient;
                 return false;
             }
 
             if (!TokenExchangeProtocol.IsResourceIdentifier(resource) || Value("audience") != null)
             {
-                error = "invalid_target";
+                error = TokenExchangeErrorCodes.InvalidTarget;
                 return false;
             }
 

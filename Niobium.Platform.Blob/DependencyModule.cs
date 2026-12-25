@@ -11,10 +11,14 @@ namespace Niobium.Platform.Blob
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
+        private sealed class HostRegistration { }
 
         public static void AddFile(this IHostApplicationBuilder builder)
         {
+            if (!builder.Services.TryBeginModuleRegistration<HostRegistration>())
+                return;
+
             builder.Services.AddFile(builder.Configuration.GetSection(nameof(StorageBlobOptions)).Bind);
 
             bool isDevelopment = builder.Configuration.IsDevelopmentEnvironment();
@@ -26,12 +30,8 @@ namespace Niobium.Platform.Blob
 
         public static IServiceCollection AddFile(this IServiceCollection services, Action<StorageBlobOptions>? options = null)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
             services.AddPlatform();
 
             return File.Blob.DependencyModule.AddFile(services, options);
