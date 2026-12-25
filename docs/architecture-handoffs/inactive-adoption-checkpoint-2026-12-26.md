@@ -25,3 +25,36 @@ decision if the native service still cannot review. Never change required checks
 approval identity, security scope or PROD settings to work around a blocker.
 Resume from the exact preserved heads and verify current main ancestry before
 any normal merge and subsequent read-only production verification.
+
+## Latest gating update — 04:27 NZDT
+
+The Notification and Store feature workflows are now terminal successful.
+All three exact ready consumer PRs have current feature/TEST verification,
+independent source reviews with no material findings, and a genuine eligible
+5he11 reviewer assigned. Native reviews failed from the actual quota service;
+one explicit retry for each exact current head also failed. Do not replace
+these gates without specific authorization for these PRs.
+
+| Ready PR | Exact head | Successful hosted evidence | Native retry failure |
+|---|---|---|---|
+| [Identity #26](https://github.com/niobium-nz/Niobium.Identity/pull/26) | 8e353d1c323fec888c97304ec98c88bca5286a9a | [verify](https://github.com/niobium-nz/Niobium.Identity/actions/runs/51800630341), [TEST](https://github.com/niobium-nz/Niobium.Identity/actions/runs/51800630364) | [8068988344](https://github.com/niobium-nz/Niobium.Identity/pull/26#issuecomment-8068988344) |
+| [Notification #22](https://github.com/niobium-nz/Niobium.Notification/pull/22) | 08935f40a35d2d781dbf43868a97a6beb180117d | [storage](https://github.com/niobium-nz/Niobium.Notification/actions/runs/51804278897), [TEST + trusted](https://github.com/niobium-nz/Niobium.Notification/actions/runs/51804278918), successful Test deployment verified status | [8069727211](https://github.com/niobium-nz/Niobium.Notification/pull/22#issuecomment-8069727211) |
+| [Store #7](https://github.com/niobium-nz/Niobium.Store/pull/7) | 5b69712562a0882fc90b0e159342e50662f0cc9a | [build + deployed TEST](https://github.com/niobium-nz/Niobium.Store/actions/runs/51805562366) | [8069790591](https://github.com/niobium-nz/Niobium.Store/pull/7#issuecomment-8069790591) |
+
+PROD jobs were skipped on feature runs. No formal approvals or consumer merges
+have occurred. Once successful native reviews return, or the owner explicitly
+allows the independent alternative for exactly these three PRs, request fresh
+formal current-head independent approvals from the separate reviewer, verify
+all repository protection/check/readiness and current base ancestry gates,
+then follow ordinary reviewed merges and observe exact PROD read-only checks
+and publication as required by each repository. Do not modify protection rules.
+
+**Driver remains a separate infrastructure gate**, not a review-only issue.
+Feature 3bd0c14e is remotely preserved; signed framework adoption compiled and
+all 181 + 11 hosted tests passed. Fix app-only health verifier issue #24 with
+explicit authorized tenant configuration first; keep existing auth-required
+policy and rerun the exact feature deployment through candidate and trusted
+verification. No PR eligible for merge until this passes.
+
+No additional independent source changes are pending. All exact candidates,
+review evidence and blockers above are preserved remotely.
