@@ -1,0 +1,39 @@
+name: Read-only downstream package signature proof
+on:
+  push:
+    branches: ['proof/store-contracts-2.0.16']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Download exact public package and verify NuGet signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=niobium.store.contracts.2.0.16.nupkg
+          curl --fail --silent --show-error --location --retry 2 \
+            https://api.nuget.org/v3-flatcontainer/niobium.store.contracts/2.0.16/$package -o "$package"
+          dotnet nuget verify --all "$package"
+          sha256sum "$package"
+          python - "$package" <<'PY'
+          import sys, zipfile, xml.etree.ElementTree as ET
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert '.signature.p7s' in z.namelist()
+              name=next(x for x in z.namelist() if x.endswith('.nuspec'))
+              root=ET.fromstring(z.read(name))
+              for node in root.iter(): node.tag=node.tag.split('}')[-1]
+              meta=root.find('metadata')
+              assert meta.findtext('id')=='Niobium.Store.Contracts'
+              assert meta.findtext('version')=='2.0.16'
+              assert meta.find('repository').get('url')=='https://github.com/niobium-nz/Niobium.Store'
+              assert meta.find('repository').get('commit')=='422020b99417f72c95ff113644aacd8827f4a398'
+              deps={n.get('id'):n.get('version') for n in meta.iter('dependency')}
+              assert deps=={'Niobium.Abstractions':'5.0.139','Niobium.Helper':'5.0.139','Niobium.Messaging':'5.0.139','Niobium.Finance':'5.0.139'},deps
+              print('Exact published package, source SHA and dependency pins verified:',meta.find('repository').get('commit'),deps)
+          PY
