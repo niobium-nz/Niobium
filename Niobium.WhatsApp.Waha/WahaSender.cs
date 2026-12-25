@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Niobium.WhatsApp.Waha
@@ -49,8 +48,7 @@ namespace Niobium.WhatsApp.Waha
 
             // Schema-tagged JSON framing prevents delimiter ambiguity. The raw
             // address and message key are not exported or written to diagnostics.
-            byte[] identity = JsonSerializer.SerializeToUtf8Bytes(new[] { "NOWEB-v1", group, id });
-            return new WahaSendReceipt(Convert.ToHexStringLower(SHA256.HashData(identity)));
+            return new WahaSendReceipt(WahaRetainedTransport.ReceiptDigest(group, id));
         }
     }
 }
