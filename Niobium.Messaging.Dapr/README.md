@@ -7,22 +7,23 @@ Publish an object to a private Dapr queue and handle its CloudEvent in an ASP.NE
 Register the typed publisher in the sending host. Supply the local Dapr HTTP port from the host configuration. The default is 3500.
 
 ```csharp
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 var queue = new DaprQueue<DispatchPostCommand>("edge-bus");
 builder.Services.AddDaprQueuePublisher(queue, builder.Configuration.GetValue("DAPR_HTTP_PORT", 3500));
 ```
 
-Inject `IDaprQueuePublisher<DispatchPostCommand>` into the producer and await `PublishAsync(command, cancellationToken)`. The adapter sends the command as JSON to the local [Dapr publish API](https://docs.dapr.io/reference/api/pubsub_api/). Dapr wraps it in a [CloudEvent](https://docs.dapr.io/developing-applications/building-blocks/pubsub/pubsub-cloudevents/). Only HTTP 204 confirms publication. A timeout or lost response leaves acceptance uncertain. Reconcile the operation before deciding how to proceed.
+Inject `IMessagePublisher<DispatchPostCommand>` into the producer and await `PublishAsync(command, cancellationToken)`. The adapter sends the command as JSON to the local [Dapr publish API](https://docs.dapr.io/reference/api/pubsub_api/). Dapr wraps it in a [CloudEvent](https://docs.dapr.io/developing-applications/building-blocks/pubsub/pubsub-cloudevents/). Only HTTP 204 confirms publication. A timeout or lost response leaves acceptance uncertain. Reconcile the operation before deciding how to proceed.
 
 Use the lowercase type name for normal routing. For example, `DispatchPostCommand` maps to `dispatchpostcommand`. If a distinct route is required, pass the same explicit queue name as the second constructor argument at both ends. Keep a stable operation ID in the payload. Dapr assigns a separate event ID.
 
 ## Receiver
 
-Register a scoped `IDaprQueueHandler<DispatchPostCommand>` before building the app. Map the subscription on the private receiver.
+Register a scoped `IMessageHandler<DispatchPostCommand>` before building the app. Map the subscription on the private receiver.
 
 ```csharp
-builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DispatchHandler>();
+builder.Services.AddScoped<IMessageHandler<DispatchPostCommand>, DispatchHandler>();
 var app = builder.Build();
 app.MapDaprQueue(new DaprQueue<DispatchPostCommand>("dispatcher-bus"),
     publisherAppId: "edge", publisherComponent: "edge-bus");
@@ -52,3 +53,12 @@ Only a successful handler return with a live cancellation token yields `SUCCESS`
 - Use an isolated loopback app channel. Keep these endpoints off public ingress and untrusted proxies. The loopback check assumes the host does not rewrite remote addresses from untrusted forwarded headers. Restrict local processes, Dapr component scopes and queue grants. Envelope fields check routing and cannot authenticate producers. Authorize destinations separately.
 - The publisher disables redirects, proxying and cookies and removes the standard HTTP resilience handler for this client. Do not add another handler that retries writes. Dapr, the queue component and the broker retain their own timeout, retry, lock and dead-letter behavior. Failed callbacks can be redelivered after partial processing. No application retries, deduplication or transactional outbox are provided.
 - For [Service Bus queues](https://docs.dapr.io/reference/components-reference/supported-pubsub/setup-azure-servicebus-queues/), provision the Basic queue separately and disable entity management. Assign send and receive access to the respective identities. Configure scaling separately. Verify callback timeouts, lock settings, acknowledgement and redelivery in the deployment.
+
+
+## Shared application contracts
+
+Import `Niobium.Messaging` and inject `IMessagePublisher<T>` in application
+code; implement `IMessageHandler<T>` for a callback. The host still
+registers `AddDaprQueuePublisher` and maps its queue. Register one expected
+handler for T. The previous Dapr-named publisher and handler interfaces are removed; update application registration and handler types during package adoption.
+Native component/source configuration is intentionally not part of the shared contract.

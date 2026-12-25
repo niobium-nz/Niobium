@@ -1,84 +1,38 @@
 # Niobium.Messaging.ServiceBus
 
-Niobium.Messaging.ServiceBus provides messaging abstractions, queue brokers, and helpers for integrating Azure Service Bus with the Niobium.Messaging event-driven framework. It enables secure, scalable, and flexible message publishing and consumption for distributed .NET applications.
-
-## What is this project about?
-- Implements Service Bus queue brokers and message entry types for Niobium.Messaging.
-- Provides DI modules and options for configuring Service Bus integration.
-- Includes helpers for message conversion, authentication, and string utilities.
-- Used by Niobium.* and consumer projects to enable event-driven and message-based workflows over Azure Service Bus.
-
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET project:
-
-```
-dotnet add package Niobium.Messaging.ServiceBus
-```
-
-### 2. Register Messaging ServiceBus Dependencies
-In your DI setup, use the provided dependency module:
+Azure Service Bus implements the shared Niobium.Messaging capabilities. Ordinary
+application code references the shared package and domain event contracts; the
+host chooses the transport and authorized configuration.
 
 ```csharp
 using Niobium.Messaging.ServiceBus;
-using Microsoft.Extensions.DependencyInjection;
+using Niobium.Messaging;
 
-var services = new ServiceCollection();
-services.AddCodMessagingServiceBus(options =>
+services.AddMessaging(testMode: false, options: o =>
 {
-    options.ConnectionString = "<your-service-bus-connection-string>";
-    // Configure additional options as needed
+    o.FullyQualifiedNamespace = configuredNamespace;
 });
 ```
 
-### 3. Use Messaging ServiceBus Brokers
-- **Publish/Consume Messages:**
-  ```csharp
-  var broker = serviceProvider.GetRequiredService<ServiceBusQueueBroker>();
-  await broker.PublishAsync(new ServiceBusMessageEntry { ... });
-  var messages = await broker.ReceiveAsync("queueName");
-  ```
-- **Authentication-based Queue Factory:**
-  ```csharp
-  var factory = serviceProvider.GetRequiredService<AuthenticationBasedQueueFactory>();
-  var queue = factory.CreateQueue("queueName", credentials);
-  ```
+The host must supply the correct namespace and authorized environment identity.
+Type-derived queue names, configured destinations, provider options and permission
+requirements remain unchanged. Use a stable ID on the domain event for
+IMessagePublisher<T>; use IMessagingBroker<T> for explicit entry/scheduling/peek
+where required. Both are shared contracts. A send response is not a guarantee of
+processing, and acceptances can be ambiguous.
 
-## How Niobium.Messaging.ServiceBus is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Messaging.ServiceBus to:
-- Register Service Bus messaging brokers and helpers via DI.
-- Publish and consume domain events and messages over Azure Service Bus.
-- Integrate with Niobium.Messaging for event-driven workflows.
+For manual receiving, resolve IManualMessagingReceiver<T>. ReceiveAsync returns
+a MessageDelivery whose Entry is detached from settlement. AcknowledgeAsync only
+after durable success; disposing the delivery cannot complete it. Each item in a
+batch owns its own explicit acknowledgement. Older DequeueAsync methods are
+removed; migrate callers when upgrading.
 
-## Contributing
+Read-only dead-letter inspection is a separate, explicitly configured capability.
+Host composition uses ServiceBusDeadLetterInspector for exactly one authorized
+namespace and queue. New consumers use IDeadLetterInspector for scanning and
+IDeadLetterEvidenceReader for exact point reread. A reference is not authority
+or content proof. Adapter-local legacy sequence reread exists for migration of
+trusted previously persisted records; do not use it for new ordinary flows.
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
-### Explicit read-only dead-letter inspection
-
-For Basic-tier operational inspection, construct ServiceBusDeadLetterInspector
-with an already authorized Azure Service Bus client, exact namespace and one
-configured queue. The Inspector opens a fresh DeadLetter subqueue receiver
-and uses only PeekMessagesAsync with an inclusive sequence cursor, a maximum
-of 50 messages and a 20-second cancellation budget. It does not receive or
-lock messages, settle them, send, forward, or purge. It avoids the ordinary
-broker receiver cache because main queues and DLQs are distinct.
-
-The result holds raw body memory for trusted application-side identification;
-do not log or expose bodies/reason text. Original broker MessageId is hashed
-and distinct from the application business ID. A short or empty page is not
-proof of permanent absence. The caller owns the ServiceBusClient and must
-provide an environment-scoped Data Receiver identity and an authorized
-operator boundary. There is intentionally no automatic DI registration or
-redrive API.
+See [the full messaging guide](../docs/messaging.md) for scope, routing,
+deduplication, explicit settlement and existing client-cache lifetime limitations.

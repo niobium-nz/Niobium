@@ -14,7 +14,7 @@ The per-type registration constructs a fresh options object. Do not assume an om
 
 ## Dapr HTTP queues
 
-Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. Existing Service Bus brokers are unchanged.
+Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. Application code uses `IMessagePublisher<T>` and `IMessageHandler<T>` from Niobium.Messaging. Dapr host setup still selects the component, name and authorized producer pairs. Replace the former Dapr-named consumer interfaces during package adoption (a source-breaking change); the host-specific registration methods remain. Service Bus implements typed publication through `BrokerMessagePublisher<T>` for `IDomainEvent` messages with a supplied stable event ID. This is not an automatic conversion of callback handling into manual receive.
 
 The queue name defaults to the lowercase contract name. The local subscription names its own component, while the event carries the publisher's component. Restrict queue writers to trusted producers. Check business authorization in the handler. Preserve a stable application ID separately from Dapr's event ID and reconcile ambiguous writes before any new attempt. See the [contract tests](../tests/Niobium.Platform.Tests/DaprQueueTests.cs) for routing, redirects, lost acknowledgements and failure outcomes.
 
@@ -118,11 +118,58 @@ The producer broker can attach an available access token, but it tolerates an un
 
 ## Acknowledgement and failure paths
 
-The framework's manually dequeued [ServiceBusMessageEntry](../Niobium.Messaging.ServiceBus/ServiceBusMessageEntry.cs) calls `CompleteMessageAsync` from `DisposeAsync`. Completion is therefore a side effect, not ordinary harmless cleanup. An unconditional `await using` scope can complete a message while a handler exception is unwinding.
+Manual receive is a separate optional capability. The previous
+IMessagingBroker.DequeueAsync APIs are removed because a received entry used to
+complete on disposal, including while a handler exception unwound. This is a
+source-breaking migration. Resolve IManualMessagingReceiver<T> instead:
 
-For manual consumption, review how completion is invoked only after successful processing and how failed processing is abandoned or allowed to redeliver. The inspected entry abstraction does not provide a complete explicit abandon/dead-letter/lock-renewal policy. A transport-specific consumer requiring those operations needs an appropriate reviewed boundary, rather than assuming disposal implements them.
+```csharp
+await using MessageDelivery<OrderReady>? delivery = await receiver.ReceiveAsync(cancellationToken: token);
+if (delivery != null)
+{
+    await processor.ProcessAsync(delivery.Entry.Value, token);
+    await delivery.AcknowledgeAsync(token);
+}
+```
+
+The delivery's detached entry and wrapper have no disposal-based completion callback.
+For batches, ReceiveAsync(limit, ...) returns individual delivery handles; acknowledge
+each deliberately after its durable success. If processing throws or is canceled,
+leave that message unsettled; Service Bus can redeliver after lock expiry.
+Cancellation, lock expiry and missing acknowledgement responses may make the
+outcome uncertain. Do not retry on the closed handle; design stable-ID deduplication.
+The API does not promise lock renewal, immediate abandon or explicit dead-letter
+mutation. Development mode returns no deliveries.
 
 Functions-triggered consumers use the binding/runtime's settlement path, not this manually dequeued entry's disposal callback. Their behavior also differs: Invoicing throws on parse/validation failure; Notification's inspected notify consumer logs and returns for those failures. A normal return may permit completion under the binding's configuration. Specify whether invalid input should be dropped, dead-lettered or retried; logging alone is not a delivery policy. Do not log raw tokens, full private payloads or recipient data to make failures diagnosable.
+
+## Optional dead-letter inspection
+
+Use `IDeadLetterInspector` from Niobium.Messaging for a read-only, explicitly
+configured logical destination. The Service Bus host supplies the already
+authorized client, exact namespace, queue and logical destination alias at
+composition. Application code checks the requested logical destination against
+the inspector before inspection and never accepts a user-selected provider
+connection. An opaque continuation binds to the logical destination and native
+source; it is a scan position, not an access credential or signed authority.
+Persist it unchanged; an empty page returns the same continuation and ends the
+current bounded observation, not a permanent empty-queue assertion. Recreated
+queues require an intentional new scan. Body/ID/reason data are untrusted raw
+evidence, not authority. Oversized bodies are omitted and marked with original
+length; a caller must not parse them as empty messages. The Service Bus adapter
+limits the page to its existing 50 messages and 20-second deadline; other adapters
+must advertise their genuine inspection limits and semantics.
+
+For repair custody, optional IDeadLetterEvidenceReader can re-peek one exact
+record using the persisted EvidenceReference from DeadLetterMessage. References
+are distinct from page continuations and source-bound. If the selected row no
+longer exists and a later message is observed, return null, not the later row.
+The consumer must still compare the recorded body digest, message ID digest,
+logical scope and current authorization before doing anything consequential.
+The adapter-local ReadLegacyEvidenceAsync maps an existing trusted native
+sequence to a verified neutral record; the original native inspector remains
+available only for existing custody/migration at the composition boundary. The neutral inspection capability does not settle, abandon,
+delete or replay anything. Dapr does not currently register it.
 
 ## Domain events are not a transactional outbox
 
@@ -159,3 +206,25 @@ For producer retry tests, construct separate entries for the same logical comman
 Test identical queue names in different namespaces and principals in the same process. The current static sender/receiver caches are keyed only by queue name, and the sender/receiver dictionaries are not concurrent dictionaries. Changing options does not prove that a cached sender points to the new namespace. These are shared framework follow-ups, not defects to copy into each application.
 
 For each new queue, record producer/consumer ownership, trust model, schema/version, queue name, namespace, stable ID rule, retry/dead-letter behavior, reconciliation procedure and observable non-sensitive correlation fields. Use the [security checklist](security-review-checklist.md) to plan the corresponding negative tests.
+
+
+### Azure Service Bus client lifetime and delegated authority
+
+Per-host messaging registration also isolates real provider clients. The
+configured workload identity cache belongs to the service provider, keyed by
+namespace, identity selection and effective transport/retry configuration.
+Senders and receivers belong to that configured connection, not a process-global
+queue-name cache. Shutdown closes the host-owned clients after processing stops.
+
+A delegated acquisition checks current permissions and retrieves a fresh token
+for that operation. Its client/link is never retained in the configured-host
+cache. Send and peek release their operation-owned clients on completion. A
+receive transfers ownership to its delivery handle(s); acknowledge or dispose
+every handle, including failures, so the last handle releases the batch. Cleanup
+never implicitly settles a delivery and does not authorize replay. Existing
+native dead-letter inspection uses its own explicitly authorized provider client.
+
+The synthetic tests verify separate actual DI hosts, concurrent same-host link
+reuse, namespace/options selection, delegated permission/token re-acquisition,
+and once-only release. Azure hosted behavior remains a separate TEST acceptance
+gate; tests make no live Azure calls.
