@@ -12,6 +12,55 @@ namespace Niobium.Channel.Identity
     {
         internal readonly record struct AuthenticationFailure(string? Code, string? Reason);
 
+        // Standard resilience's total timeout applies to sending/headers, not
+        // ResponseHeadersRead body streaming. Start a request-wide deadline
+        // before sending; respect a shorter HttpClient.Timeout and caller token.
+        internal static CancellationTokenSource StartCredentialDeadline(HttpClient client, CancellationToken caller)
+        {
+            CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(caller);
+            TimeSpan cap = TimeSpan.FromSeconds(30);
+            if (client.Timeout != Timeout.InfiniteTimeSpan && client.Timeout < cap)
+                cap = client.Timeout;
+            deadline.CancelAfter(cap);
+            return deadline;
+        }
+
+        internal const int MaximumExchangeResponseBytes = 256 * 1024;
+
+        internal static async Task<TokenExchangeResponse> ReadExchangeAsync(HttpResponseMessage response, CancellationToken token)
+        {
+            if (!String.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid token exchange response.");
+
+            try
+            {
+                await response.Content.LoadIntoBufferAsync(MaximumExchangeResponseBytes, token);
+                using Stream stream = await response.Content.ReadAsStreamAsync(token);
+                using JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Invalid token exchange response.");
+                // Reject ambiguous recognized fields while permitting RFC
+                // extension properties that the client does not consume.
+                HashSet<string> fields = new(StringComparer.Ordinal);
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                    if (property.Name is "access_token" or "issued_token_type" or "token_type" or "expires_in" or "scope"
+                        && !fields.Add(property.Name))
+                        throw new InvalidDataException("Invalid token exchange response.");
+                TokenExchangeResponse? result = document.RootElement.Deserialize(IdentityClientJsonContext.Default.TokenExchangeResponse);
+                if (result == null || String.IsNullOrWhiteSpace(result.AccessToken)
+                    || result.IssuedTokenType != TokenExchangeProtocol.AccessTokenType
+                    || !String.Equals(result.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
+                    || result.ExpiresIn <= 0)
+                    throw new InvalidDataException("Invalid token exchange response.");
+                return result;
+            }
+            catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
+            {
+                throw new InvalidDataException("Invalid token exchange response.");
+            }
+        }
+
+
         internal static Uri SecureEndpoint(string endpoint)
         {
             Uri url = new(endpoint);
@@ -54,10 +103,11 @@ namespace Niobium.Channel.Identity
                 CryptographicOperations.ZeroMemory(bytes);
             }
             ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            using CancellationTokenSource deadline = StartCredentialDeadline(client, token);
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!response.IsSuccessStatusCode)
-                result.Error = await ReadFailureCodeAsync(response, token);
+                result.Error = await ReadFailureCodeAsync(response, deadline.Token);
             if (response.StatusCode == HttpStatusCode.OK
                 && response.Headers.TryGetValues(HeaderNames.Authorization, out IEnumerable<string>? values))
             {

@@ -250,6 +250,98 @@ namespace Niobium.Platform.Tests
             Assert.IsNull(generic.Token);
         }
 
+        // Deliberately has no length and stalls only after headers arrive.
+        private sealed class SlowJson : HttpContent
+        {
+            public SlowJson() => Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            protected override bool TryComputeLength(out long length) { length = 0; return false; }
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+            protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                await stream.WriteAsync(Encoding.UTF8.GetBytes("{}"), cancellationToken);
+            }
+        }
+
+        [TestMethod]
+        [DataRow("exchange-success")]
+        [DataRow("exchange-failure")]
+        [DataRow("challenge")]
+        [DataRow("redemption")]
+        [DataRow("generic-login")]
+        public async Task Headers_only_response_cannot_outlive_the_credential_request_deadline(string path)
+        {
+            HttpStatusCode status = path switch
+            {
+                "exchange-success" => HttpStatusCode.OK,
+                "challenge" => HttpStatusCode.Accepted,
+                _ => HttpStatusCode.BadRequest
+            };
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(status) { Content = new SlowJson() }));
+            using HttpClient http = new(handler) { Timeout = TimeSpan.FromMilliseconds(200) };
+            var configured = Options.Create(Config());
+            var service = new IdentityService(http, configured, NullLogger<IdentityService>.Instance);
+            var email = new VerifiedEmailChallengeClient(http, configured);
+            Task request = path switch
+            {
+                "exchange-success" or "exchange-failure" => service.RefreshAccessTokenAsync("assertion", default),
+                "challenge" => email.BeginAsync(Mail),
+                "redemption" => email.RedeemAsync(new(Mail, Challenge, "00010203")),
+                _ => service.RequestIDTokenAsync("Other", "fixture", null, default),
+            };
+            await Assert.ThrowsAsync<OperationCanceledException>(() => request);
+        }
+
+        [TestMethod]
+        public async Task Caller_cancellation_during_body_read_is_not_reclassified_as_authentication_failure()
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new SlowJson() }));
+            using HttpClient http = new(handler) { Timeout = TimeSpan.FromMinutes(5) };
+            using CancellationTokenSource caller = new(TimeSpan.FromMilliseconds(100));
+            var service = new IdentityService(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => service.RefreshAccessTokenAsync("assertion", caller.Token));
+            Assert.IsTrue(caller.IsCancellationRequested);
+        }
+
+        private sealed class StreamingJson(string body) : HttpContent
+        {
+            public StreamingJson(string body, string mediaType) : this(body) => Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+            protected override bool TryComputeLength(out long length) { length = 0; return false; }
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+            protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                for (int offset = 0; offset < bytes.Length; offset += 4096)
+                    await stream.WriteAsync(bytes.AsMemory(offset, Math.Min(4096, bytes.Length - offset)), cancellationToken);
+            }
+        }
+
+        [TestMethod]
+        [DataRow("oversize")]
+        [DataRow("oversize-stream")]
+        [DataRow("duplicate")]
+        [DataRow("wrong-type")]
+        public async Task Token_exchange_success_requires_bounded_unambiguous_json(string variant)
+        {
+            string body = "{\"access_token\":\"synthetic\",\"issued_token_type\":\"" + TokenExchangeProtocol.AccessTokenType + "\",\"token_type\":\"Bearer\",\"expires_in\":600";
+            body += variant switch
+            {
+                "oversize" or "oversize-stream" => ",\"extra\":\"" + new string('a', 256 * 1024) + "\"}",
+                "duplicate" => ",\"access_token\":\"other\"}",
+                _ => "}",
+            };
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = variant == "oversize-stream" ? new StreamingJson(body, "application/json")
+                    : new StringContent(body, Encoding.UTF8, variant == "wrong-type" ? "text/plain" : "application/json"),
+            }));
+            using HttpClient http = new(handler);
+            var service = new IdentityService(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => service.RefreshAccessTokenAsync("assertion", default));
+        }
+
         [TestMethod]
         public void Generic_error_is_the_only_public_model_property()
         {

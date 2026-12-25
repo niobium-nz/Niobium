@@ -211,3 +211,19 @@ No additional method is installed or implied merely by AuthenticationKind.
 Standalone Identity POST PIN login uses IIdentityAssertionClient<PasswordIdentityCredential>;
 it shares secure transport and bounded assertion parsing with verified email. The older GET
 RequestIDTokenAsync supports its existing legacy protocol and is not a substitute for PIN POST.
+
+
+### Bounded credential responses
+
+Headers-only credential transport uses a single request-wide deadline started
+before sending and carried through response-body parsing. The 30-second cap
+matches the standard total resilience budget; an explicitly shorter
+HttpClient.Timeout or caller cancellation wins. This also bounds browser and
+method-specific assertion/challenge operations even after headers have arrived.
+A canceled or stalled body does not become a valid OAuth rejection by inference.
+
+Verified-email challenge receipts remain strictly bounded to 1 KiB and failure
+JSON to 4 KiB. A successful token exchange must be JSON at most 256 KiB,
+unambiguous for recognized RFC fields and valid for the requested access-token
+type. Extra extension fields are ignored within that size bound. Credentials,
+assertions and raw provider bodies are not logged or echoed.

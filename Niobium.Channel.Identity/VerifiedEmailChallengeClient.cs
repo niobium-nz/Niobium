@@ -29,11 +29,12 @@ namespace Niobium.Channel.Identity
                 Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
             };
             ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using CancellationTokenSource deadline = StartCredentialDeadline(httpClient, cancellationToken);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.Accepted)
-                return new EmailChallengeResponse(response.StatusCode, null) { Error = await ReadFailureCodeAsync(response, cancellationToken) };
+                return new EmailChallengeResponse(response.StatusCode, null) { Error = await ReadFailureCodeAsync(response, deadline.Token) };
 
-            return new EmailChallengeResponse(response.StatusCode, await ReadChallengeIdAsync(response, cancellationToken));
+            return new EmailChallengeResponse(response.StatusCode, await ReadChallengeIdAsync(response, deadline.Token));
         }
 
         private static async Task<Guid> ReadChallengeIdAsync(HttpResponseMessage response, CancellationToken token)

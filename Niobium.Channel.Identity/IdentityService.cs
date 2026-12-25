@@ -33,12 +33,13 @@ namespace Niobium.Channel.Identity
             using HttpRequestMessage request = new(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue(scheme, authValue);
 
-            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken.Value);
+            using CancellationTokenSource deadline = StartCredentialDeadline(httpClient, cancellationToken.Value);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!TryGetToken(response, out string? token))
             {
                 if (!response.IsSuccessStatusCode)
-                    result.Error = await ReadFailureCodeAsync(response, cancellationToken.Value);
+                    result.Error = await ReadFailureCodeAsync(response, deadline.Token);
                 if (response.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     return result;
@@ -84,11 +85,12 @@ namespace Niobium.Channel.Identity
             }
             ConfigureCredentialRequest(configured, request);
 
-            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken.Value);
+            using CancellationTokenSource deadline = StartCredentialDeadline(httpClient, cancellationToken.Value);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!response.IsSuccessStatusCode)
             {
-                AuthenticationFailure failure = await ReadFailureAsync(response, cancellationToken.Value);
+                AuthenticationFailure failure = await ReadFailureAsync(response, deadline.Token);
                 result.Error = failure.Code;
                 // RFC 6749's token endpoint returns 400 for an invalid grant. For
                 // the channel client it is an unauthenticated session. Do not
@@ -101,12 +103,7 @@ namespace Niobium.Channel.Identity
                 return result;
             }
 
-            TokenExchangeResponse? token = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.TokenExchangeResponse, cancellationToken.Value);
-            if (token == null || String.IsNullOrWhiteSpace(token.AccessToken)
-                || token.IssuedTokenType != TokenExchangeProtocol.AccessTokenType
-                || !String.Equals(token.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)
-                || token.ExpiresIn <= 0)
-                throw new InvalidDataException("Invalid OAuth token exchange response.");
+            TokenExchangeResponse token = await ReadExchangeAsync(response, deadline.Token);
 
             result.Token = token.AccessToken;
             return result;
