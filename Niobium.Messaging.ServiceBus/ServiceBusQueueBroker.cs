@@ -1,11 +1,12 @@
 using Azure.Messaging.ServiceBus;
+using static Niobium.Messaging.ServiceBus.AuthenticationBasedQueueFactory;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.Net.Http.Headers;
 using Niobium.Identity;
 
 namespace Niobium.Messaging.ServiceBus
 {
-    internal sealed class ServiceBusQueueBroker<T>(AuthenticationBasedQueueFactory factory, Lazy<IAuthenticator> authenticator) : IMessagingBroker<T> where T : class, IDomainEvent
+    internal sealed class ServiceBusQueueBroker<T>(AuthenticationBasedQueueFactory factory, Lazy<IAuthenticator> authenticator) : IMessagingBroker<T>, IManualMessagingReceiver<T> where T : class, IDomainEvent
     {
         public const string MessageContentType = "application/json";
 
@@ -27,48 +28,62 @@ namespace Niobium.Messaging.ServiceBus
             }
         }
 
-        public async Task<MessagingEntry<T>?> DequeueAsync(TimeSpan? maxWaitTime = default, CancellationToken cancellationToken = default)
+        public async Task<MessageDelivery<T>?> ReceiveAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
         {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            ServiceBusReceivedMessage msg = await q.ReceiveMessageAsync(maxWaitTime, cancellationToken);
-            return msg == null || msg.ContentType != MessageContentType
-                ? null
-                : (MessagingEntry<T>)new ServiceBusMessageEntry<T>(msg, async (m) => await q.CompleteMessageAsync(m))
-                {
-                    ID = msg.MessageId,
-                    Timestamp = msg.EnqueuedTime,
-                    Body = msg.Body.ToString(),
-                    Type = msg.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
-                };
+            ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            try
+            {
+                ServiceBusReceivedMessage? message = await lease.Link.ReceiveMessageAsync(maxWaitTime, cancellationToken);
+                if (message != null)
+                    return CreateDelivery(lease.Link, message, lease.DisposeAsync);
+            }
+            catch { await lease.DisposeAsync(); throw; }
+            await lease.DisposeAsync();
+            return null;
         }
 
-        public async Task<IEnumerable<MessagingEntry<T>>> DequeueAsync(int limit, TimeSpan? maxWaitTime = default, CancellationToken cancellationToken = default)
+        internal static MessageDelivery<T> CreateDelivery(ServiceBusReceiver receiver, ServiceBusReceivedMessage message, Func<ValueTask>? release = null)
         {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            IReadOnlyList<ServiceBusReceivedMessage> msgs = await q.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
-            List<MessagingEntry<T>> result = [];
-            foreach (ServiceBusReceivedMessage? msg in msgs)
+            if (message.ContentType != MessageContentType)
+                throw new ApplicationException(InternalError.BadRequest);
+
+            // A detached entry deliberately has no disposal-based completion behavior.
+            MessagingEntry<T> entry = new()
             {
-                if (msg.ContentType != MessageContentType)
+                ID = message.MessageId,
+                Timestamp = message.EnqueuedTime,
+                Body = message.Body.ToString(),
+                Type = message.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
+            };
+            return new MessageDelivery<T>(entry, token => receiver.CompleteMessageAsync(message, token), release);
+        }
+
+        public async Task<IReadOnlyList<MessageDelivery<T>>> ReceiveAsync(int limit, TimeSpan? maxWaitTime = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+            ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            try
+            {
+                IReadOnlyList<ServiceBusReceivedMessage> messages = await lease.Link.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
+                if (messages.Count > 0)
                 {
-                    throw new ApplicationException(InternalError.BadRequest);
+                    int remaining = messages.Count;
+                    ValueTask ReleaseAsync() => Interlocked.Decrement(ref remaining) == 0 ? lease.DisposeAsync() : ValueTask.CompletedTask;
+                    // Each delivery shares this acquisition until the last handle closes.
+                    // A malformed entry never acknowledges any delivery in the batch.
+                    return messages.Select(message => CreateDelivery(lease.Link, message, ReleaseAsync)).ToArray();
                 }
-
-                result.Add(new ServiceBusMessageEntry<T>(msg, async (m) => await q.CompleteMessageAsync(m))
-                {
-                    ID = msg.MessageId,
-                    Timestamp = msg.EnqueuedTime,
-                    Body = msg.Body.ToString(),
-                    Type = msg.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
-                });
             }
-
-            return result;
+            catch { await lease.DisposeAsync(); throw; }
+            await lease.DisposeAsync();
+            return [];
         }
 
         public async Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)
         {
-            ServiceBusSender q = await GetSenderAsync(MessagingPermissions.Add, cancellationToken);
+            await using ClientLease<ServiceBusSender> lease = await GetSenderAsync(MessagingPermissions.Add, cancellationToken);
+            ServiceBusSender q = lease.Link;
             foreach (MessagingEntry<T> message in messages)
             {
                 if (string.IsNullOrWhiteSpace(message.ID))
@@ -113,7 +128,8 @@ namespace Niobium.Messaging.ServiceBus
 
         public async Task<IEnumerable<MessagingEntry<T>>> PeekAsync(int? limit, CancellationToken cancellationToken = default)
         {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            await using ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            ServiceBusReceiver q = lease.Link;
             IReadOnlyList<ServiceBusReceivedMessage> msgs = await q.PeekMessagesAsync(limit ?? 1000, cancellationToken: cancellationToken);
             if (msgs == null)
             {
@@ -146,12 +162,12 @@ namespace Niobium.Messaging.ServiceBus
             return result;
         }
 
-        private Task<ServiceBusReceiver> GetReceiverAsync(MessagingPermissions permission, CancellationToken cancellationToken)
+        private Task<ClientLease<ServiceBusReceiver>> GetReceiverAsync(MessagingPermissions permission, CancellationToken cancellationToken)
         {
             return factory.CreateReceiverAsync([permission], QueueName, cancellationToken);
         }
 
-        private Task<ServiceBusSender> GetSenderAsync(MessagingPermissions permission, CancellationToken cancellationToken)
+        private Task<ClientLease<ServiceBusSender>> GetSenderAsync(MessagingPermissions permission, CancellationToken cancellationToken)
         {
             return factory.CreateSenderAsync([permission], QueueName, cancellationToken);
         }

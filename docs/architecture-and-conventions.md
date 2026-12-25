@@ -2,6 +2,8 @@
 
 See the [review baseline](README.md#evidence-baseline) for the source and consumer versions behind this guide. This document describes the recurring structure in the code, not a requirement that every application use every integration.
 
+See the [capability contracts architecture decision](capability-contracts.md) for the neutral-package and provider-adapter boundary.
+
 ## Package and application boundaries
 
 Niobium separates business-facing contracts from adapters and host composition:
