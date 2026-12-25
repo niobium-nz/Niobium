@@ -1,0 +1,24 @@
+# Invoicing and Portal — Identity/registration adoption handoff
+
+Status: candidate implementation, not a published version or deployment approval.
+Owners: Invoicing/Portal maintainers. Tracking [Invoicing #157](https://github.com/niobium-nz/Niobium.Invoicing/issues/157) and [Portal #4](https://github.com/niobium-nz/Niobium.Invoicing.Portal/issues/4).
+Framework exact [#38](https://github.com/niobium-nz/Niobium/pull/38) candidate `95c96f3d289cb036561481c058a37bbcbbdece7a`: Release solution zero warnings/errors, 305 tests passed locally. [#40](https://github.com/niobium-nz/Niobium/pull/40) candidate `36023327d72c65795eb7001709298637b14bd1fd`: 282 tests passed. Exact hosted CI and required reviews remain separate. No published release version asserted.
+
+## Consumer inventory
+
+Inspected Invoicing main `ae9eabcb`, Portal main `56002c4`. Both use the 5.0.120 framework line. Portal's Pages/Login.razor is a direct caller of the former IdentityService verified-email convenience methods and tests LoginResult.OAuthError and invalid_grant. Core has Identity-related references and Server Platform.Identity. Portal uses Channel.Identity, Channel.Identity.Blazor and UI Identity. Inspect current candidate main again before adoption; active PRs may add occurrences. Invoicing's dynamic InvoiceMcpIdentityLogin adapter owns explicit registered-app selection and origin binding. Pending #155 operations page uses immutable per-registered-app Options.
+
+## Changes and migration
+
+1. Replace AccessTokenResponse.OAuthError/LoginResult.OAuthError with Error. Do not replace literal RFC strings in the *external MCP OAuth* authorization-code/refresh protocol: that is a different boundary. Keep registration_required distinctions, invalid_client/invalid_target and transient failures. Invalid subject handling is normalized to Unauthorized at framework client boundary; consume LoginResult.StatusCode where present rather than treating a protocol-specific string as session invalidation.
+2. Generic IdentityService no longer has email convenience operations. Inject IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> for verified email: BeginAsync(email), RedeemAsync(new VerifiedEmailCredential(email, challengeId, code)). The server's application registration and method selection remain host responsibilities; assertions are not grants.
+3. For explicit POST PIN use IIdentityAssertionClient<PasswordIdentityCredential>. AuthenticateAsync(new PasswordIdentityCredential(account,password)) preserves the existing POST Basic PIN grammar rather than going through old convenience GET RequestIDTokenAsync. Never trim the password, expose assertions, log credentials or route provider trust across application contexts.
+4. Verified email challenge strictly parses one JSON challengeId <=1 KiB; POST assertion accepts a single Bearer value <=8192 ASCII, header-only response handling, no credential text logged. Preserve the existing consumer's HTTPS canonical origin and no-redirect policy; use immutable per-selected-registered-application options and do not mutate shared singleton config. Confirm trust and timeout/cancellation/error semantics when replacing any dynamic adapter.
+5. Protected DefaultAuthenticator.RefreshAccessTokenAsync now returns full AccessTokenResponse, not the old tuple shape. Verify subclasses and code-generation. Remove any static reliance on IdentityServiceOptions.Instance; actual server options are DI-owned per host.
+
+## Deployment plan and acceptance
+
+- Pull only real signed NuGet releases after required review, merge and successful main publication. Record exact direct and transitive resolved versions, repository commits and lockfile updates. Do not add lower-level redundant refs or use an unpublished package as deployment evidence.
+- Ordinary authorization/renewal should work without plugin recreation or production grant changes. Server UseRfc8693SubjectTokenErrors remains false for staged compatibility, unless explicitly enabled after verified consumer migration: opt-in invalid_request + niobium_error_reason invalid_subject_token only for invalid subject, not malformed selector/form. Exercise legacy and opt-in paths with synthetic data; keep client/scope/nonauth failures separate.
+- Cover email registration/returning login, malformed and overly large challenge receipts, one bounded assertion, PIN grammar, cancellation, failure categories and sibling-application denial. Verify existing refresh/reauthorization and external MCP wire tests; keep TEST and PROD credentials, data and identities separate. No business data changes or notifications as a test.
+- Confirm the deployed pinned release independently before changing any runtime flag. Preserve current approved package and config for rollback. Coordinate package switching and launch timing with the owning agent, not automatic deployment.
