@@ -206,3 +206,25 @@ For producer retry tests, construct separate entries for the same logical comman
 Test identical queue names in different namespaces and principals in the same process. The current static sender/receiver caches are keyed only by queue name, and the sender/receiver dictionaries are not concurrent dictionaries. Changing options does not prove that a cached sender points to the new namespace. These are shared framework follow-ups, not defects to copy into each application.
 
 For each new queue, record producer/consumer ownership, trust model, schema/version, queue name, namespace, stable ID rule, retry/dead-letter behavior, reconciliation procedure and observable non-sensitive correlation fields. Use the [security checklist](security-review-checklist.md) to plan the corresponding negative tests.
+
+
+### Azure Service Bus client lifetime and delegated authority
+
+Per-host messaging registration also isolates real provider clients. The
+configured workload identity cache belongs to the service provider, keyed by
+namespace, identity selection and effective transport/retry configuration.
+Senders and receivers belong to that configured connection, not a process-global
+queue-name cache. Shutdown closes the host-owned clients after processing stops.
+
+A delegated acquisition checks current permissions and retrieves a fresh token
+for that operation. Its client/link is never retained in the configured-host
+cache. Send and peek release their operation-owned clients on completion. A
+receive transfers ownership to its delivery handle(s); acknowledge or dispose
+every handle, including failures, so the last handle releases the batch. Cleanup
+never implicitly settles a delivery and does not authorize replay. Existing
+native dead-letter inspection uses its own explicitly authorized provider client.
+
+The synthetic tests verify separate actual DI hosts, concurrent same-host link
+reuse, namespace/options selection, delegated permission/token re-acquisition,
+and once-only release. Azure hosted behavior remains a separate TEST acceptance
+gate; tests make no live Azure calls.

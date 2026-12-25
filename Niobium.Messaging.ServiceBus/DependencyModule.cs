@@ -16,6 +16,7 @@ namespace Niobium.Messaging.ServiceBus
 
             Messaging.DependencyModule.AddMessaging(services, testMode: testMode);
             services.Configure<ServiceBusOptions>(o => options?.Invoke(o));
+            services.AddSingleton<AuthenticationBasedQueueFactory.ConfiguredClients>();
             services.AddTransient<AuthenticationBasedQueueFactory>();
 
             if (!testMode)

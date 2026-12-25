@@ -1,4 +1,5 @@
 using Azure.Messaging.ServiceBus;
+using static Niobium.Messaging.ServiceBus.AuthenticationBasedQueueFactory;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.Net.Http.Headers;
 using Niobium.Identity;
@@ -29,12 +30,19 @@ namespace Niobium.Messaging.ServiceBus
 
         public async Task<MessageDelivery<T>?> ReceiveAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
         {
-            ServiceBusReceiver receiver = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            ServiceBusReceivedMessage? message = await receiver.ReceiveMessageAsync(maxWaitTime, cancellationToken);
-            return message == null ? null : CreateDelivery(receiver, message);
+            ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            try
+            {
+                ServiceBusReceivedMessage? message = await lease.Link.ReceiveMessageAsync(maxWaitTime, cancellationToken);
+                if (message != null)
+                    return CreateDelivery(lease.Link, message, lease.DisposeAsync);
+            }
+            catch { await lease.DisposeAsync(); throw; }
+            await lease.DisposeAsync();
+            return null;
         }
 
-        internal static MessageDelivery<T> CreateDelivery(ServiceBusReceiver receiver, ServiceBusReceivedMessage message)
+        internal static MessageDelivery<T> CreateDelivery(ServiceBusReceiver receiver, ServiceBusReceivedMessage message, Func<ValueTask>? release = null)
         {
             if (message.ContentType != MessageContentType)
                 throw new ApplicationException(InternalError.BadRequest);
@@ -47,23 +55,35 @@ namespace Niobium.Messaging.ServiceBus
                 Body = message.Body.ToString(),
                 Type = message.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
             };
-            return new MessageDelivery<T>(entry, token => receiver.CompleteMessageAsync(message, token));
+            return new MessageDelivery<T>(entry, token => receiver.CompleteMessageAsync(message, token), release);
         }
 
         public async Task<IReadOnlyList<MessageDelivery<T>>> ReceiveAsync(int limit, TimeSpan? maxWaitTime = null,
             CancellationToken cancellationToken = default)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-            ServiceBusReceiver receiver = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            IReadOnlyList<ServiceBusReceivedMessage> messages = await receiver.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
-            // Creation does not acknowledge any of the deliveries, including if
-            // a malformed entry later in the batch causes the operation to fail.
-            return messages.Select(message => CreateDelivery(receiver, message)).ToArray();
+            ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            try
+            {
+                IReadOnlyList<ServiceBusReceivedMessage> messages = await lease.Link.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
+                if (messages.Count > 0)
+                {
+                    int remaining = messages.Count;
+                    ValueTask ReleaseAsync() => Interlocked.Decrement(ref remaining) == 0 ? lease.DisposeAsync() : ValueTask.CompletedTask;
+                    // Each delivery shares this acquisition until the last handle closes.
+                    // A malformed entry never acknowledges any delivery in the batch.
+                    return messages.Select(message => CreateDelivery(lease.Link, message, ReleaseAsync)).ToArray();
+                }
+            }
+            catch { await lease.DisposeAsync(); throw; }
+            await lease.DisposeAsync();
+            return [];
         }
 
         public async Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)
         {
-            ServiceBusSender q = await GetSenderAsync(MessagingPermissions.Add, cancellationToken);
+            await using ClientLease<ServiceBusSender> lease = await GetSenderAsync(MessagingPermissions.Add, cancellationToken);
+            ServiceBusSender q = lease.Link;
             foreach (MessagingEntry<T> message in messages)
             {
                 if (string.IsNullOrWhiteSpace(message.ID))
@@ -108,7 +128,8 @@ namespace Niobium.Messaging.ServiceBus
 
         public async Task<IEnumerable<MessagingEntry<T>>> PeekAsync(int? limit, CancellationToken cancellationToken = default)
         {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            await using ClientLease<ServiceBusReceiver> lease = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            ServiceBusReceiver q = lease.Link;
             IReadOnlyList<ServiceBusReceivedMessage> msgs = await q.PeekMessagesAsync(limit ?? 1000, cancellationToken: cancellationToken);
             if (msgs == null)
             {
@@ -141,12 +162,12 @@ namespace Niobium.Messaging.ServiceBus
             return result;
         }
 
-        private Task<ServiceBusReceiver> GetReceiverAsync(MessagingPermissions permission, CancellationToken cancellationToken)
+        private Task<ClientLease<ServiceBusReceiver>> GetReceiverAsync(MessagingPermissions permission, CancellationToken cancellationToken)
         {
             return factory.CreateReceiverAsync([permission], QueueName, cancellationToken);
         }
 
-        private Task<ServiceBusSender> GetSenderAsync(MessagingPermissions permission, CancellationToken cancellationToken)
+        private Task<ClientLease<ServiceBusSender>> GetSenderAsync(MessagingPermissions permission, CancellationToken cancellationToken)
         {
             return factory.CreateSenderAsync([permission], QueueName, cancellationToken);
         }

@@ -17,12 +17,14 @@ namespace Niobium.Messaging
     public sealed class MessageDelivery<T> : IAsyncDisposable
     {
         private readonly Func<CancellationToken, Task> acknowledge;
+        private readonly Func<ValueTask>? release;
         private int closed;
 
-        public MessageDelivery(MessagingEntry<T> entry, Func<CancellationToken, Task> acknowledge)
+        public MessageDelivery(MessagingEntry<T> entry, Func<CancellationToken, Task> acknowledge, Func<ValueTask>? release = null)
         {
             Entry = entry ?? throw new ArgumentNullException(nameof(entry));
             this.acknowledge = acknowledge ?? throw new ArgumentNullException(nameof(acknowledge));
+            this.release = release;
         }
 
         public MessagingEntry<T> Entry { get; }
@@ -35,12 +37,14 @@ namespace Niobium.Messaging
             if (Interlocked.CompareExchange(ref closed, 1, 0) != 0)
                 throw new InvalidOperationException("The delivery has already been closed.");
 
-            await acknowledge(cancellationToken);
+            try { await acknowledge(cancellationToken); }
+            finally { if (release != null) await release(); }
         }
 
         public ValueTask DisposeAsync()
         {
-            Interlocked.Exchange(ref closed, 1);
+            if (Interlocked.CompareExchange(ref closed, 1, 0) == 0 && release != null)
+                return release();
             return ValueTask.CompletedTask;
         }
     }
