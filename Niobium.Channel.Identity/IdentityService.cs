@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Niobium.Identity;
@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using static Niobium.Channel.Identity.IdentityCredentialTransport;
 
 namespace Niobium.Channel.Identity
 {
@@ -29,13 +30,15 @@ namespace Niobium.Channel.Identity
             }
 
             Uri url = new($"{options.Value.IDTokenHost}{options.Value.IDTokenEndpoint}");
-            HttpRequestMessage request = new(HttpMethod.Get, url);
+            using HttpRequestMessage request = new(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue(scheme, authValue);
 
-            HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!TryGetToken(response, out string? token))
             {
+                if (!response.IsSuccessStatusCode)
+                    result.Error = await ReadFailureCodeAsync(response, cancellationToken.Value);
                 if (response.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     return result;
@@ -62,85 +65,14 @@ namespace Niobium.Channel.Identity
             }
         }
 
-        /// <summary>Starts a verified-email challenge for the configured logical application.</summary>
-        public async Task<EmailChallengeResponse> RequestEmailChallengeAsync(string email, CancellationToken cancellationToken = default)
-        {
-            IdentityServiceOptions configured = options.Value;
-            ValidateEmailIdentity(configured.App, email);
-            Uri url = SecureEndpoint($"{configured.IDTokenHost.TrimEnd('/')}/applications/{configured.App:D}/email-challenges");
-            using HttpRequestMessage request = new(HttpMethod.Post, url)
-            {
-                Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
-            };
-            ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
-            if (response.StatusCode != HttpStatusCode.Accepted)
-                return new EmailChallengeResponse(response.StatusCode, null);
+        /// <summary>Compatibility entry point. New email UI should inject the typed challenge client.</summary>
+        public Task<EmailChallengeResponse> RequestEmailChallengeAsync(string email, CancellationToken cancellationToken = default)
+            => new VerifiedEmailChallengeClient(httpClient, options).BeginAsync(email, cancellationToken);
 
-            EmailChallengeBody? body = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.EmailChallengeBody, cancellationToken);
-            if (body == null || body.ChallengeId == Guid.Empty)
-                throw new InvalidDataException("Invalid email challenge response.");
-            return new EmailChallengeResponse(response.StatusCode, body.ChallengeId);
-        }
-
-        /// <summary>Redeems one verified-email challenge using the existing Identity Basic assertion envelope.</summary>
-        public async Task<AccessTokenResponse> RequestVerifiedEmailTokenAsync(string email, Guid challengeId, string code,
+        /// <summary>Compatibility entry point. New email UI should inject the typed challenge client.</summary>
+        public Task<AccessTokenResponse> RequestVerifiedEmailTokenAsync(string email, Guid challengeId, string code,
             CancellationToken cancellationToken = default)
-        {
-            IdentityServiceOptions configured = options.Value;
-            ValidateEmailIdentity(configured.App, email);
-            if (challengeId == Guid.Empty || code == null || code.Length != 8 || !code.All(Char.IsAsciiDigit))
-                throw new ArgumentException("A nonempty challenge and eight ASCII digits are required.");
-
-            Uri url = SecureEndpoint($"{configured.IDTokenHost}{configured.IDTokenEndpoint}");
-            using HttpRequestMessage request = new(HttpMethod.Post, url);
-            string envelope = $"{configured.App:D}|{email}:EMAIL:{challengeId:N}:{code}";
-            request.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BasicLoginScheme,
-                Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)));
-            ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
-            AccessTokenResponse result = new() { StatusCode = response.StatusCode };
-            if (response.StatusCode == HttpStatusCode.OK
-                && response.Headers.TryGetValues(HeaderNames.Authorization, out IEnumerable<string>? values))
-            {
-                string[] headers = values.ToArray();
-                if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
-                    && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
-                    && !String.IsNullOrWhiteSpace(bearer.Parameter))
-                    result.Token = bearer.Parameter;
-            }
-            return result;
-        }
-
-        private static void ValidateEmailIdentity(Guid app, string email)
-        {
-            if (app == Guid.Empty || String.IsNullOrWhiteSpace(email) || email.Length > 50
-                || email.Any(c => !Char.IsAscii(c) || Char.IsWhiteSpace(c) || Char.IsControl(c) || c is '|' or ':'))
-                throw new ArgumentException("A registered application and bare ASCII mailbox are required.");
-        }
-
-        private static Uri SecureEndpoint(string endpoint)
-        {
-            Uri url = new(endpoint);
-            if ((url.Scheme != Uri.UriSchemeHttps && !(url.IsLoopback && url.Scheme == Uri.UriSchemeHttp))
-                || url.UserInfo.Length != 0 || url.Fragment.Length != 0 || url.Query.Length != 0)
-                throw new InvalidOperationException("The credential endpoint must be HTTPS without credentials, query or fragment.");
-            return url;
-        }
-
-        private static void ConfigureCredentialRequest(IdentityServiceOptions configured, HttpRequestMessage request)
-        {
-            if (OperatingSystem.IsBrowser())
-            {
-                Action<HttpRequestMessage> configure = configured.ConfigureBrowserTokenExchangeRequest
-                    ?? throw new InvalidOperationException("The browser credential transport must disable redirects.");
-                configure(request);
-            }
-            else
-            {
-                request.Headers.CacheControl = new() { NoStore = true };
-            }
-        }
+            => new VerifiedEmailChallengeClient(httpClient, options).RedeemAsync(new(email, challengeId, code), cancellationToken);
 
         public async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, CancellationToken? cancellationToken)
         {
@@ -165,11 +97,16 @@ namespace Niobium.Channel.Identity
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!response.IsSuccessStatusCode)
             {
-                if (response.Content.Headers.ContentType?.MediaType == "application/json")
-                {
-                    TokenExchangeError? error = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.TokenExchangeError, cancellationToken.Value);
-                    result.OAuthError = error?.Error;
-                }
+                AuthenticationFailure failure = await ReadFailureAsync(response, cancellationToken.Value);
+                result.Error = failure.Code;
+                // RFC 6749's token endpoint returns 400 for an invalid grant. For
+                // the channel client it is an unauthenticated session. Do not
+                // reinterpret registration required, transient faults or other errors.
+                if (response.StatusCode == HttpStatusCode.BadRequest
+                    && (result.Error == TokenExchangeErrorCodes.InvalidGrant
+                        || (result.Error == TokenExchangeErrorCodes.InvalidRequest
+                            && failure.Reason == TokenExchangeErrorReasons.InvalidSubjectToken)))
+                    result.StatusCode = HttpStatusCode.Unauthorized;
                 return result;
             }
 

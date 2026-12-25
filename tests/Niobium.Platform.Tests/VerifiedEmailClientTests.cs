@@ -63,11 +63,13 @@ namespace Niobium.Platform.Tests
                 return response;
             });
             using HttpClient http = new(handler);
-            IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
-            EmailChallengeResponse challenge = await service.RequestEmailChallengeAsync(Mail);
+            IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> method =
+                new VerifiedEmailChallengeClient(http, Options.Create(Config()));
+            Assert.AreEqual(AuthenticationKind.Email, method.Kind);
+            EmailChallengeResponse challenge = await method.BeginAsync(Mail);
             Assert.AreEqual(HttpStatusCode.Accepted, challenge.StatusCode);
             Assert.AreEqual(Challenge, challenge.ChallengeId);
-            AccessTokenResponse result = await service.RequestVerifiedEmailTokenAsync(Mail, Challenge, "00010203");
+            AccessTokenResponse result = await method.RedeemAsync(new(Mail, Challenge, "00010203"));
             Assert.AreEqual("synthetic-assertion", result.Token);
             Assert.AreEqual(2, calls);
         }
@@ -124,6 +126,132 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        [DataRow(HttpStatusCode.BadRequest, "invalid_grant", HttpStatusCode.Unauthorized)]
+        [DataRow(HttpStatusCode.Unauthorized, null, HttpStatusCode.Unauthorized)]
+        [DataRow(HttpStatusCode.BadRequest, "registration_required", HttpStatusCode.BadRequest)]
+        [DataRow(HttpStatusCode.ServiceUnavailable, "invalid_grant", HttpStatusCode.ServiceUnavailable)]
+        [DataRow(HttpStatusCode.ServiceUnavailable, "temporarily_unavailable", HttpStatusCode.ServiceUnavailable)]
+        [DataRow(HttpStatusCode.BadRequest, "future_auth_error", HttpStatusCode.BadRequest)]
+        [DataRow(HttpStatusCode.BadRequest, null, HttpStatusCode.BadRequest)]
+        public async Task Exchange_normalizes_only_invalid_grant_rejections(HttpStatusCode status, string? error, HttpStatusCode expected)
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = JsonContent.Create(new { error }),
+            }));
+            using HttpClient http = new(handler);
+            IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            AccessTokenResponse result = await service.RefreshAccessTokenAsync("assertion", default);
+            Assert.AreEqual(expected, result.StatusCode);
+            Assert.AreEqual(error, result.Error);
+            Assert.AreEqual(result.Error, result.OAuthError);
+            Assert.IsNull(result.Token);
+        }
+
+        [TestMethod]
+        [DataRow("invalid_subject_token", HttpStatusCode.Unauthorized)]
+        [DataRow(null, HttpStatusCode.BadRequest)]
+        [DataRow("future_reason", HttpStatusCode.BadRequest)]
+        public async Task Rfc_subject_rejection_is_distinct_from_a_malformed_request(string? reason, HttpStatusCode expected)
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = JsonContent.Create(new TokenExchangeError { Error = "invalid_request", Reason = reason }),
+            }));
+            using HttpClient http = new(handler);
+            IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            var result = await service.RefreshAccessTokenAsync("assertion", default);
+            Assert.AreEqual(expected, result.StatusCode);
+            Assert.AreEqual("invalid_request", result.Error);
+        }
+
+        [TestMethod]
+        [DataRow("{")]
+        [DataRow("{\"error\":\"invalid_grant\",\"error\":\"invalid_grant\"}")]
+        [DataRow("{\"error\":42}")]
+        [DataRow("{\"error\":\"private detail with spaces\"}")]
+        public async Task Malformed_error_payload_is_not_interpreted_as_an_invalid_session(string body)
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            }));
+            using HttpClient http = new(handler);
+            IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            AccessTokenResponse result = await service.RefreshAccessTokenAsync("assertion", default);
+            Assert.AreEqual(HttpStatusCode.BadRequest, result.StatusCode);
+            Assert.IsNull(result.Error);
+        }
+
+        [TestMethod]
+        public async Task Email_redemption_and_non_email_login_use_generic_error()
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = JsonContent.Create(new { error = "credential_rejected" }),
+            }));
+            using HttpClient http = new(handler);
+            IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
+            var email = await service.RequestVerifiedEmailTokenAsync(Mail, Challenge, "00010203");
+            var generic = await service.RequestIDTokenAsync("Other", "example", null, default);
+            Assert.AreEqual("credential_rejected", email.Error);
+            Assert.AreEqual("credential_rejected", generic.Error);
+            Assert.AreEqual("credential_rejected", (await service.RequestEmailChallengeAsync(Mail)).Error);
+            Assert.IsNull(email.Token);
+            Assert.IsNull(generic.Token);
+        }
+
+        [TestMethod]
+        public void Compatibility_alias_does_not_emit_duplicate_json_property()
+        {
+            LoginResult result = new() { OAuthError = "registration_required" };
+            Assert.AreEqual("registration_required", result.Error);
+            string json = System.Text.Json.JsonSerializer.Serialize(result);
+            Assert.Contains("\"Error\":\"registration_required\"", json);
+            Assert.IsFalse(json.Contains("OAuthError", StringComparison.Ordinal));
+        }
+
+        private sealed class OtherMethod(string assertion) : IIdentityChallengeClient<int, Guid, Guid>
+        {
+            public AuthenticationKind Kind => AuthenticationKind.Authenticator;
+            public Task<Guid> BeginAsync(int subject, CancellationToken cancellationToken = default)
+                => Task.FromResult(Challenge);
+            public Task<AccessTokenResponse> RedeemAsync(Guid credential, CancellationToken cancellationToken = default)
+                => Task.FromResult(new AccessTokenResponse { StatusCode = HttpStatusCode.OK, Token = assertion });
+        }
+
+        [TestMethod]
+        public async Task Non_email_method_uses_same_verified_assertion_completion()
+        {
+            Guid user = Guid.NewGuid();
+            string assertion = Token(user);
+            string access = Token(user);
+            IIdentityChallengeClient<int, Guid, Guid> method = new OtherMethod(assertion);
+            Guid challenge = await method.BeginAsync(42);
+            AccessTokenResponse acquired = await method.RedeemAsync(challenge);
+            using Handler handler = new(request =>
+            {
+                Assert.AreEqual("/token", request.RequestUri!.AbsolutePath);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new TokenExchangeResponse
+                    {
+                        AccessToken = access, IssuedTokenType = TokenExchangeProtocol.AccessTokenType,
+                        TokenType = "Bearer", ExpiresIn = 300,
+                    }),
+                });
+            });
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            BrowserCache storage = new();
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            LoginResult result = await authenticator.CompleteLoginAsync(acquired.Token!, false);
+            Assert.IsTrue(result.IsSuccess);
+            Assert.AreEqual(access, authenticator.AccessToken?.EncodedToken);
+        }
+
+        [TestMethod]
         public async Task Complete_login_reuses_assertion_after_registration_required_without_persisting_pending_grants()
         {
             Guid user = Guid.NewGuid();
@@ -158,7 +286,7 @@ namespace Niobium.Platform.Tests
             await using LocalAuthenticator authenticator = new(options, service);
             LoginResult refused = await authenticator.CompleteLoginAsync(assertion, remember: true);
             Assert.IsFalse(refused.IsSuccess);
-            Assert.AreEqual("registration_required", refused.OAuthError);
+            Assert.AreEqual("registration_required", refused.Error);
             Assert.IsNull(authenticator.IDToken);
             Assert.IsNull(authenticator.AccessToken);
             Assert.IsNull(authenticator.StoredIDToken);

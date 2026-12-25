@@ -81,7 +81,7 @@ namespace Niobium.Channel.Identity
                 AccessTokenResponse result = await identityService.RequestIDTokenAsync(scheme, identity, credential, cancellationToken);
                 if (result.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    return new LoginResult { IsSuccess = false };
+                    return new LoginResult { IsSuccess = false, Error = result.Error };
                 }
 
                 if (result.StatusCode == HttpStatusCode.Forbidden && result.Challenge.HasValue)
@@ -89,6 +89,7 @@ namespace Niobium.Channel.Identity
                     return new LoginResult
                     {
                         IsSuccess = false,
+                        Error = result.Error,
                         Challenge = result.Challenge.Value,
                         ChallengeSubject = result.ChallengeSubject
                     };
@@ -98,7 +99,7 @@ namespace Niobium.Channel.Identity
                 {
                     await InitializeIDTokenAsync(null, false);
                     await OnAuthenticationUpdated(false, cancellationToken);
-                    return new LoginResult { IsSuccess = false };
+                    return new LoginResult { IsSuccess = false, Error = result.Error };
                 }
                 else
                 {
@@ -136,7 +137,7 @@ namespace Niobium.Channel.Identity
                 if (result.Token == null)
                 {
                     await LogoutAsync(cancellationToken);
-                    return new LoginResult { IsSuccess = false, OAuthError = result.OAuthError };
+                    return new LoginResult { IsSuccess = false, Error = result.Error };
                 }
 
                 // Always clear prior resource-token state before adopting a different login.
@@ -367,7 +368,7 @@ namespace Niobium.Channel.Identity
             }
             else
             {
-                if (result.StatusCode == HttpStatusCode.Unauthorized || result.OAuthError == "invalid_grant")
+                if (result.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     await LogoutAsync(cancellationToken);
                 }
