@@ -10,10 +10,14 @@ namespace Niobium.Platform.ServiceBus
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
+        private sealed class HostRegistration { }
 
         public static void AddMessaging(this IHostApplicationBuilder builder, Action<ServiceBusOptions>? options = null)
         {
+            if (!builder.Services.TryBeginModuleRegistration<HostRegistration>())
+                return;
+
             options ??= builder.Configuration.GetSection(nameof(ServiceBusOptions)).Bind;
             bool isDevEnv = builder.Configuration.IsDevelopmentEnvironment();
             builder.Services.AddMessaging(testMode: isDevEnv, options: options);
@@ -29,12 +33,8 @@ namespace Niobium.Platform.ServiceBus
 
         public static IServiceCollection AddMessaging(this IServiceCollection services, bool testMode = false, Action<ServiceBusOptions>? options = null)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
             return Messaging.ServiceBus.DependencyModule.AddMessaging(services, testMode: testMode, options: options);

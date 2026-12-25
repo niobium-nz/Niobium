@@ -53,7 +53,7 @@ Functions token routes need registered placeholder functions. Their paths must a
 
 ### Registration lifetime caveat
 
-Several `DependencyModule` classes have process-wide static guards such as `loaded`, `added` or `used`. This is the current implementation, not per-service-collection idempotency. A second independently created host in one process can skip registration. Factory and token caches can also be static. Test multi-host and multi-identity composition explicitly, or isolate tests by process until those lifetimes are changed centrally. Do not register domains as shared locks or reuse cached domain objects as a cross-request consistency mechanism.
+Dependency module registration is scoped to the service collection; repeated registration of that module on the same collection retains the first configuration, while an independently created collection registers independently. Pipeline registration is scoped to the actual underlying builder, including ASP.NET and Functions wrappers. Use a unique module marker per registration phase and return the underlying builder identity for a middleware wrapper. This does not make every historical static token/client cache or legacy process-global option accessor safe: use host-scoped IOptions and test those lifetimes separately. Do not register domains as shared locks or reuse cached domain objects as a cross-request consistency mechanism.
 
 ## Configuration conventions
 

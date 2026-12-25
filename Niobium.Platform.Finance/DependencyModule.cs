@@ -5,18 +5,14 @@ namespace Niobium.Platform.Finance
 {
     public static class DependencyModule
     {
-        private static volatile bool middlewareRegistered;
-        private static volatile bool added;
-        private static volatile bool used;
+        private sealed class MiddlewareRegisteredRegistration { }
+        private sealed class AddedRegistration { }
+        private sealed class UsedRegistration { }
 
         public static IServiceCollection AddFinance(this IServiceCollection services, Action<PaymentServiceOptions> options)
         {
-            if (added)
-            {
+            if (!services.TryBeginModuleRegistration<AddedRegistration>())
                 return services;
-            }
-
-            added = true;
 
             services.Configure<PaymentServiceOptions>(o => options(o));
 
@@ -29,12 +25,8 @@ namespace Niobium.Platform.Finance
 
         public static IApplicationBuilder UsePlatformPayment(this IApplicationBuilder builder)
         {
-            if (used)
-            {
+            if (!PipelineRegistration.TryBegin<UsedRegistration>(builder))
                 return builder;
-            }
-
-            used = true;
 
             builder.UsePlatform();
             builder.ToMiddlewareHost().UsePlatformPayment();
@@ -43,12 +35,8 @@ namespace Niobium.Platform.Finance
 
         public static IMiddlewareHost UsePlatformPayment(this IMiddlewareHost builder)
         {
-            if (middlewareRegistered)
-            {
+            if (!PipelineRegistration.TryBegin<MiddlewareRegisteredRegistration>(builder.RegistrationIdentity))
                 return builder;
-            }
-
-            middlewareRegistered = true;
 
             builder.UsePlatform();
             builder.UseMiddleware<PaymentRequestMiddleware>();

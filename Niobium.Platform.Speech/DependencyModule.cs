@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -9,7 +9,7 @@ namespace Niobium.Platform.Speech
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static void AddSpeech(this IHostApplicationBuilder builder)
         {
@@ -18,12 +18,8 @@ namespace Niobium.Platform.Speech
 
         public static IServiceCollection AddSpeech(this IServiceCollection services, Action<SpeechServiceOptions>? options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
 

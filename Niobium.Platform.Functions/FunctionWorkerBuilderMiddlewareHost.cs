@@ -7,6 +7,8 @@ namespace Niobium.Platform.Functions
 {
     internal class FunctionWorkerBuilderMiddlewareHost(IFunctionsWorkerApplicationBuilder builder) : IMiddlewareHost
     {
+        public object RegistrationIdentity => builder;
+
         public void UseMiddleware<TMiddleware>() where TMiddleware : IMiddleware
         {
             builder.UsePlatform();

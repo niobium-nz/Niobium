@@ -6,10 +6,14 @@ namespace Niobium.Platform.Notification.Email.Resend
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
+        private sealed class HostRegistration { }
 
         public static void AddNotification(this IHostApplicationBuilder builder)
         {
+            if (!builder.Services.TryBeginModuleRegistration<HostRegistration>())
+                return;
+
             builder.Services.AddNotification(builder.Configuration.GetSection(nameof(ResendServiceOptions)).Bind);
 
 
@@ -23,12 +27,8 @@ namespace Niobium.Platform.Notification.Email.Resend
             this IServiceCollection services,
             Action<ResendServiceOptions>? options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
 

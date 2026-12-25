@@ -7,7 +7,7 @@ namespace Niobium.Profile
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static TBuilder AddProfile<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
         {
@@ -19,12 +19,8 @@ namespace Niobium.Profile
 
         public static IServiceCollection AddProfile(this IServiceCollection services, Action<ProfileOptions>? options, bool testMode = false)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.Configure<ProfileOptions>(o => { options?.Invoke(o); o.Validate(); });
 
