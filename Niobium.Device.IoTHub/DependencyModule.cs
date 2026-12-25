@@ -5,16 +5,12 @@ namespace Niobium.Device.IoTHub
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddDevice(this IServiceCollection services)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
             services.AddSingleton<IIoTCommander, AzureIoTHubCommander>();

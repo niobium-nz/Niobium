@@ -49,13 +49,13 @@ namespace Niobium.Messaging.Dapr
                     }
                 });
 
-            services.AddSingleton<IDaprQueuePublisher<T>>(provider =>
+            services.AddSingleton<IMessagePublisher<T>>(provider =>
                 new Publisher<T>(provider.GetRequiredService<IHttpClientFactory>(), name, endpoint));
             return services;
         }
 
         private sealed class Publisher<T>(IHttpClientFactory factory, string name, Uri endpoint)
-            : IDaprQueuePublisher<T> where T : class
+            : IMessagePublisher<T> where T : class
         {
             public async Task PublishAsync(T message, CancellationToken cancellationToken)
             {

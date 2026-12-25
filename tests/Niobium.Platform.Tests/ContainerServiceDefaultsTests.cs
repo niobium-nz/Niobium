@@ -213,7 +213,7 @@ namespace Niobium.Platform.Tests
             await using WebApplication app = builder.Build();
 
             // Exercise the always-invoked shared HTTP registration independently
-            // of AddPlatform's pre-existing process-wide registration guard.
+            // of the module's per-collection registration guard.
             Assert.AreEqual(1, CountResilienceHandlers(app.Services));
             using HttpClient client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("provider");
             Assert.IsNotNull(client);

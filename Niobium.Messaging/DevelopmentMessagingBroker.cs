@@ -1,17 +1,21 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 
 namespace Niobium.Messaging
 {
-    internal sealed class DevelopmentMessagingBroker<T>(ILogger<DevelopmentMessagingBroker<T>> logger) : IMessagingBroker<T>
+    internal sealed class DevelopmentMessagingBroker<T>(ILogger<DevelopmentMessagingBroker<T>> logger) : IMessagingBroker<T>, IManualMessagingReceiver<T>
     {
-        public Task<MessagingEntry<T>?> DequeueAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
+        public Task<MessageDelivery<T>?> ReceiveAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
         {
-            return Task.FromResult<MessagingEntry<T>?>(null);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<MessageDelivery<T>?>(null);
         }
 
-        public Task<IEnumerable<MessagingEntry<T>>> DequeueAsync(int limit, TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<MessageDelivery<T>>> ReceiveAsync(int limit, TimeSpan? maxWaitTime = null,
+            CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(Enumerable.Empty<MessagingEntry<T>>());
+            ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyList<MessageDelivery<T>>>([]);
         }
 
         public Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)

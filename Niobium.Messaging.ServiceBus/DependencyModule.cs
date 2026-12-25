@@ -5,24 +5,25 @@ namespace Niobium.Messaging.ServiceBus
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class Registration { }
 
         public static IServiceCollection AddMessaging(this IServiceCollection services, bool testMode = false, Action<ServiceBusOptions>? options = null)
         {
-            if (loaded)
-            {
+            if (services.Any(s => s.ServiceType == typeof(Registration)))
                 return services;
-            }
 
-            loaded = true;
+            services.AddSingleton(new Registration());
 
             Messaging.DependencyModule.AddMessaging(services, testMode: testMode);
             services.Configure<ServiceBusOptions>(o => options?.Invoke(o));
+            services.AddSingleton<AuthenticationBasedQueueFactory.ConfiguredClients>();
             services.AddTransient<AuthenticationBasedQueueFactory>();
 
             if (!testMode)
             {
                 services.AddTransient(typeof(IMessagingBroker<>), typeof(ServiceBusQueueBroker<>));
+                services.AddTransient(typeof(IManualMessagingReceiver<>), typeof(ServiceBusQueueBroker<>));
+                services.AddTransient(typeof(IMessagePublisher<>), typeof(BrokerMessagePublisher<>));
             }
 
             return services;
@@ -33,7 +34,7 @@ namespace Niobium.Messaging.ServiceBus
         {
             if (!testMode)
             {
-                services.AddTransient<IMessagingBroker<T>>(sp =>
+                ServiceBusQueueBroker<T> CreateBroker(IServiceProvider sp)
                 {
                     AuthenticationBasedQueueFactory factory = sp.GetRequiredService<AuthenticationBasedQueueFactory>();
                     ServiceBusOptions config = new();
@@ -42,7 +43,11 @@ namespace Niobium.Messaging.ServiceBus
                     Lazy<IAuthenticator> authenticator = new(() => sp.GetRequiredService<IAuthenticator>());
                     ServiceBusQueueBroker<T> broker = new(factory, authenticator);
                     return broker;
-                });
+                }
+
+                services.AddTransient<IMessagingBroker<T>>(sp => CreateBroker(sp));
+                services.AddTransient<IManualMessagingReceiver<T>>(sp => CreateBroker(sp));
+                services.AddTransient<IMessagePublisher<T>, BrokerMessagePublisher<T>>();
             }
             
             return services;

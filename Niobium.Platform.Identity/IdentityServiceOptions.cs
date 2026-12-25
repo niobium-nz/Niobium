@@ -2,8 +2,6 @@ namespace Niobium.Platform.Identity
 {
     public class IdentityServiceOptions
     {
-        public static IdentityServiceOptions? Instance { get; set; }
-
         public string IDTokenEndpoint { get; set; } = Niobium.Identity.Constants.DefaultIDTokenEndpoint;
 
         public string AccessTokenEndpoint { get; set; } = Niobium.Identity.Constants.DefaultAccessTokenEndpoint;
