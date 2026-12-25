@@ -20,6 +20,7 @@ namespace Niobium.Database.StorageTable
                 return services;
 
             services.Configure<StorageTableOptions>(o => options?.Invoke(o));
+            services.AddSingleton<AzureTableClientFactory.ConfiguredClients>();
             services.AddTransient<IAzureTableClientFactory, AzureTableClientFactory>();
             services.AddTransient(typeof(CloudTableRepository<>));
             services.AddTransient(typeof(IRepository<>), typeof(CloudTableRepository<>));

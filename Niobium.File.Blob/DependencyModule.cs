@@ -12,6 +12,7 @@ namespace Niobium.File.Blob
                 return services;
 
             services.Configure<StorageBlobOptions>(o => options?.Invoke(o));
+            services.AddSingleton<AzureBlobClientFactory.ConfiguredClients>();
             services.AddTransient<AzureBlobClientFactory>();
             services.AddTransient<IFileService, CloudBlobRepository>();
             return services;
