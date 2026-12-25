@@ -14,9 +14,17 @@ namespace Niobium.Messaging
         Task<DeadLetterPage> PeekAsync(string? continuation, int maximumMessages, CancellationToken cancellationToken = default);
     }
 
+    /// <summary>Optional exact read-back for durable inspection/recovery custody.
+    /// Returns null if the exact recorded evidence is no longer observable; never substitutes
+    /// a later delivery. A reference is a scan position, not an authorization or content proof.</summary>
+    public interface IDeadLetterEvidenceReader : IDeadLetterInspector
+    {
+        Task<DeadLetterMessage?> ReadEvidenceAsync(string evidenceReference, CancellationToken cancellationToken = default);
+    }
+
     /// <summary>Raw provider evidence. Never log or expose body, reason, or identifiers to unauthorized
     /// callers. EvidenceId identifies the observed delivery within its source, not a business identity.</summary>
-    public sealed record DeadLetterMessage(string EvidenceId, string MessageIdSha256,
+    public sealed record DeadLetterMessage(string EvidenceId, string EvidenceReference, string MessageIdSha256,
         ReadOnlyMemory<byte> Body, int BodyLength, bool BodyOmitted, string? Reason, int? DeliveryCount)
     {
         public override string ToString() => nameof(DeadLetterMessage);

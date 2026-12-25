@@ -5,6 +5,10 @@ namespace Niobium.Messaging
     public interface IManualMessagingReceiver<T>
     {
         Task<MessageDelivery<T>?> ReceiveAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default);
+
+        /// <summary>Acquire up to limit deliveries; each must be acknowledged independently.</summary>
+        Task<IReadOnlyList<MessageDelivery<T>>> ReceiveAsync(int limit, TimeSpan? maxWaitTime = null,
+            CancellationToken cancellationToken = default);
     }
 
     /// <summary>A single delivery with one intentional acknowledgement attempt. Disposal without

@@ -83,10 +83,7 @@ namespace Niobium.Platform.Tests
 
             public Task<IEnumerable<MessagingEntry<FixtureEvent>>> PeekAsync(int? limit, CancellationToken cancellationToken = default)
                 => throw new InvalidOperationException();
-            public Task<MessagingEntry<FixtureEvent>?> DequeueAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
-                => throw new InvalidOperationException();
-            public Task<IEnumerable<MessagingEntry<FixtureEvent>>> DequeueAsync(int limit, TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
-                => throw new InvalidOperationException();
+
         }
 
         private sealed class NeutralConsumer(IMessagePublisher<FixtureEvent> publisher)

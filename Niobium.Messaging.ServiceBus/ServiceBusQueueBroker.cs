@@ -50,43 +50,15 @@ namespace Niobium.Messaging.ServiceBus
             return new MessageDelivery<T>(entry, token => receiver.CompleteMessageAsync(message, token));
         }
 
-        public async Task<MessagingEntry<T>?> DequeueAsync(TimeSpan? maxWaitTime = default, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<MessageDelivery<T>>> ReceiveAsync(int limit, TimeSpan? maxWaitTime = null,
+            CancellationToken cancellationToken = default)
         {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            ServiceBusReceivedMessage msg = await q.ReceiveMessageAsync(maxWaitTime, cancellationToken);
-            return msg == null || msg.ContentType != MessageContentType
-                ? null
-                : (MessagingEntry<T>)new ServiceBusMessageEntry<T>(msg, async (m) => await q.CompleteMessageAsync(m))
-                {
-                    ID = msg.MessageId,
-                    Timestamp = msg.EnqueuedTime,
-                    Body = msg.Body.ToString(),
-                    Type = msg.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
-                };
-        }
-
-        public async Task<IEnumerable<MessagingEntry<T>>> DequeueAsync(int limit, TimeSpan? maxWaitTime = default, CancellationToken cancellationToken = default)
-        {
-            ServiceBusReceiver q = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
-            IReadOnlyList<ServiceBusReceivedMessage> msgs = await q.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
-            List<MessagingEntry<T>> result = [];
-            foreach (ServiceBusReceivedMessage? msg in msgs)
-            {
-                if (msg.ContentType != MessageContentType)
-                {
-                    throw new ApplicationException(InternalError.BadRequest);
-                }
-
-                result.Add(new ServiceBusMessageEntry<T>(msg, async (m) => await q.CompleteMessageAsync(m))
-                {
-                    ID = msg.MessageId,
-                    Timestamp = msg.EnqueuedTime,
-                    Body = msg.Body.ToString(),
-                    Type = msg.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
-                });
-            }
-
-            return result;
+            ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+            ServiceBusReceiver receiver = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            IReadOnlyList<ServiceBusReceivedMessage> messages = await receiver.ReceiveMessagesAsync(limit, maxWaitTime, cancellationToken);
+            // Creation does not acknowledge any of the deliveries, including if
+            // a malformed entry later in the batch causes the operation to fail.
+            return messages.Select(message => CreateDelivery(receiver, message)).ToArray();
         }
 
         public async Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)

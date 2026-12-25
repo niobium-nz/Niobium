@@ -95,6 +95,33 @@ public sealed class ServiceBusDeadLetterInspectorTests
     }
 
     [TestMethod]
+    public async Task NeutralEvidenceRereadRequiresExactRowAndSource()
+    {
+        var client = new FixtureClient();
+        client.Receiver.Rows = [Message(21)];
+        var native = new ServiceBusDeadLetterInspector(client, Host, Queue, "dispatch");
+        IDeadLetterEvidenceReader inspector = native;
+        DeadLetterPage page = await inspector.PeekAsync(null, 3);
+        var recorded = page.Messages.Single();
+        Assert.AreNotEqual(recorded.EvidenceReference, page.Continuation);
+        var readback = await inspector.ReadEvidenceAsync(recorded.EvidenceReference);
+        Assert.IsNotNull(readback);
+        Assert.AreEqual(recorded.EvidenceId, readback.EvidenceId);
+        Assert.AreEqual(recorded.MessageIdSha256, readback.MessageIdSha256);
+        Assert.AreEqual(21L, client.Receiver.Cursor);
+        Assert.AreEqual(recorded.EvidenceReference, (await native.ReadLegacyEvidenceAsync(21))?.EvidenceReference);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => inspector.ReadEvidenceAsync(page.Continuation!));
+        IDeadLetterEvidenceReader other = new ServiceBusDeadLetterInspector(client, Host, Queue, "other");
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => other.ReadEvidenceAsync(recorded.EvidenceReference));
+
+        client.Receiver.Rows = [Message(22)];
+        Assert.IsNull(await inspector.ReadEvidenceAsync(recorded.EvidenceReference));
+        Assert.IsNull(await native.ReadLegacyEvidenceAsync(21));
+        client.Receiver.Rows = [];
+        Assert.IsNull(await inspector.ReadEvidenceAsync(recorded.EvidenceReference));
+    }
+
+    [TestMethod]
     public async Task NeutralInspectionReportsOversizeWithoutReturningItsBody()
     {
         var client = new FixtureClient();

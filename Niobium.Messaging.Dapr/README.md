@@ -60,6 +60,5 @@ Only a successful handler return with a live cancellation token yields `SUCCESS`
 Import `Niobium.Messaging` and inject `IMessagePublisher<T>` in application
 code; implement `IMessageHandler<T>` for a callback. The host still
 registers `AddDaprQueuePublisher` and maps its queue. Register one expected
-handler for T. The previous Dapr-named publisher and handler interfaces
-remain usable during package adoption; new handlers take precedence if both are registered.
+handler for T. The previous Dapr-named publisher and handler interfaces are removed; update application registration and handler types during package adoption.
 Native component/source configuration is intentionally not part of the shared contract.

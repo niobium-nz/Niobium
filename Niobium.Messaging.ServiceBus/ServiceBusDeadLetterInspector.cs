@@ -24,7 +24,7 @@ public interface IServiceBusDeadLetterInspector
 // Explicitly constructed with an already authorized client and one exact queue.
 // Never uses the ordinary broker's receiver cache (normal queue != DLQ).
 // Caller owns the client and supplies a suitably scoped Data Receiver identity.
-public sealed class ServiceBusDeadLetterInspector : IServiceBusDeadLetterInspector, IDeadLetterInspector
+public sealed class ServiceBusDeadLetterInspector : IServiceBusDeadLetterInspector, IDeadLetterEvidenceReader
 {
     public const int MaximumPage = 50;
     public const int MaximumBodyBytes = 256 * 1024;
@@ -61,26 +61,45 @@ public sealed class ServiceBusDeadLetterInspector : IServiceBusDeadLetterInspect
     async Task<DeadLetterPage> IDeadLetterInspector.PeekAsync(string? continuation, int maximumMessages,
         CancellationToken cancellationToken)
     {
-        long start = 0;
-        if (continuation != null)
-        {
-            string prefix = "v1." + cursorScope + ".";
-            if (continuation.Length > 100 || !continuation.StartsWith(prefix, StringComparison.Ordinal)
-                || !long.TryParse(continuation.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out start))
-                throw new ArgumentException("Invalid dead-letter continuation for this destination.", nameof(continuation));
-        }
-
+        long start = continuation == null ? 0 : ParsePosition("v1.", continuation);
         IReadOnlyList<ServiceBusDeadLetter> observed = await PeekAsync(start, maximumMessages, cancellationToken);
-        var messages = observed.Select(row =>
-        {
-            bool omitted = row.Body.Length > MaximumBodyBytes;
-            return new DeadLetterMessage(Hash($"{cursorScope}.{row.SequenceNumber.ToString(CultureInfo.InvariantCulture)}"),
-                row.MessageIdSha256, omitted ? ReadOnlyMemory<byte>.Empty : row.Body, row.Body.Length, omitted,
-                row.Reason, row.DeliveryCount);
-        }).ToArray();
-        string? next = observed.Count == 0 ? continuation
-            : "v1." + cursorScope + "." + (observed[^1].SequenceNumber + 1).ToString(CultureInfo.InvariantCulture);
+        var messages = observed.Select(Map).ToArray();
+        string? next = observed.Count == 0 ? continuation : Position("v1.", observed[^1].SequenceNumber + 1);
         return new DeadLetterPage(Array.AsReadOnly(messages), next);
+    }
+
+    public Task<DeadLetterMessage?> ReadEvidenceAsync(string evidenceReference, CancellationToken cancellationToken = default)
+        => ReadLegacyEvidenceAsync(ParsePosition("e1.", evidenceReference), cancellationToken);
+
+    /// <summary>Adapter-local bridge for existing trusted native-sequence records during migration.
+    /// New records persist EvidenceReference. A peek after a removed record can return a later row;
+    /// never treat that row as the requested evidence.</summary>
+    public async Task<DeadLetterMessage?> ReadLegacyEvidenceAsync(long sequence, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<ServiceBusDeadLetter> observed = await PeekAsync(sequence, 1, cancellationToken);
+        return observed.Count == 1 && observed[0].SequenceNumber == sequence ? Map(observed[0]) : null;
+    }
+
+    private DeadLetterMessage Map(ServiceBusDeadLetter row)
+    {
+        bool omitted = row.Body.Length > MaximumBodyBytes;
+        string reference = Position("e1.", row.SequenceNumber);
+        return new DeadLetterMessage(Hash(reference), reference,
+            row.MessageIdSha256, omitted ? ReadOnlyMemory<byte>.Empty : row.Body, row.Body.Length, omitted,
+            row.Reason, row.DeliveryCount);
+    }
+
+    private string Position(string kind, long sequence)
+        => kind + cursorScope + "." + sequence.ToString(CultureInfo.InvariantCulture);
+
+    private long ParsePosition(string kind, string token)
+    {
+        string prefix = kind + cursorScope + ".";
+        if (token == null || token.Length > 100 || !token.StartsWith(prefix, StringComparison.Ordinal)
+            || !long.TryParse(token.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long start)
+            || start == long.MaxValue)
+            throw new ArgumentException("Invalid dead-letter position for this destination.", nameof(token));
+        return start;
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

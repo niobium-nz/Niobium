@@ -14,7 +14,7 @@ The per-type registration constructs a fresh options object. Do not assume an om
 
 ## Dapr HTTP queues
 
-Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. New application code uses `IMessagePublisher<T>` and `IMessageHandler<T>` from Niobium.Messaging. Dapr host setup still selects the component, name and authorized producer pairs. If no neutral handler is registered, the callback accepts an existing `IDaprQueueHandler<T>` registration; use one handler contract per message. Existing `IDaprQueuePublisher<T>` registrations remain available for staged adoption. Service Bus implements typed publication through `BrokerMessagePublisher<T>` for `IDomainEvent` messages with a supplied stable event ID. This is not an automatic conversion of callback handling into manual receive.
+Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. Application code uses `IMessagePublisher<T>` and `IMessageHandler<T>` from Niobium.Messaging. Dapr host setup still selects the component, name and authorized producer pairs. Replace the former Dapr-named consumer interfaces during package adoption (a source-breaking change); the host-specific registration methods remain. Service Bus implements typed publication through `BrokerMessagePublisher<T>` for `IDomainEvent` messages with a supplied stable event ID. This is not an automatic conversion of callback handling into manual receive.
 
 The queue name defaults to the lowercase contract name. The local subscription names its own component, while the event carries the publisher's component. Restrict queue writers to trusted producers. Check business authorization in the handler. Preserve a stable application ID separately from Dapr's event ID and reconcile ambiguous writes before any new attempt. See the [contract tests](../tests/Niobium.Platform.Tests/DaprQueueTests.cs) for routing, redirects, lost acknowledgements and failure outcomes.
 
@@ -118,9 +118,10 @@ The producer broker can attach an available access token, but it tolerates an un
 
 ## Acknowledgement and failure paths
 
-The framework's manually dequeued [ServiceBusMessageEntry](../Niobium.Messaging.ServiceBus/ServiceBusMessageEntry.cs) calls `CompleteMessageAsync` from `DisposeAsync`. Completion is therefore a side effect, not ordinary harmless cleanup. An unconditional `await using` scope can complete a message while a handler exception is unwinding.
-
-For **new manual consumers**, resolve `IManualMessagingReceiver<T>` instead of calling `DequeueAsync`:
+Manual receive is a separate optional capability. The previous
+IMessagingBroker.DequeueAsync APIs are removed because a received entry used to
+complete on disposal, including while a handler exception unwound. This is a
+source-breaking migration. Resolve IManualMessagingReceiver<T> instead:
 
 ```csharp
 await using MessageDelivery<OrderReady>? delivery = await receiver.ReceiveAsync(cancellationToken: token);
@@ -132,16 +133,13 @@ if (delivery != null)
 ```
 
 The delivery's detached entry and wrapper have no disposal-based completion callback.
-If processing throws or is canceled, leave the message unsettled; Service Bus can
-redeliver after lock expiry. Acknowledge only after durable success, while the
-lock remains valid; cancellation, lock expiry and missing acknowledgement
-responses may make the outcome uncertain. Do not retry on the closed handle;
-design stable-ID deduplication. The API does not promise lock renewal,
-immediate abandon or explicit dead-letter mutation. Development mode returns
-no deliveries. Existing `IMessagingBroker.DequeueAsync` still has its legacy
-completion behavior: migrate existing callers deliberately before retiring that path.
-
-For legacy manual consumption, review how completion is invoked only after successful processing and how failed processing is abandoned or allowed to redeliver. The inspected entry abstraction does not provide a complete explicit abandon/dead-letter/lock-renewal policy. A transport-specific consumer requiring those operations needs an appropriate reviewed boundary, rather than assuming disposal implements them.
+For batches, ReceiveAsync(limit, ...) returns individual delivery handles; acknowledge
+each deliberately after its durable success. If processing throws or is canceled,
+leave that message unsettled; Service Bus can redeliver after lock expiry.
+Cancellation, lock expiry and missing acknowledgement responses may make the
+outcome uncertain. Do not retry on the closed handle; design stable-ID deduplication.
+The API does not promise lock renewal, immediate abandon or explicit dead-letter
+mutation. Development mode returns no deliveries.
 
 Functions-triggered consumers use the binding/runtime's settlement path, not this manually dequeued entry's disposal callback. Their behavior also differs: Invoicing throws on parse/validation failure; Notification's inspected notify consumer logs and returns for those failures. A normal return may permit completion under the binding's configuration. Specify whether invalid input should be dropped, dead-lettered or retried; logging alone is not a delivery policy. Do not log raw tokens, full private payloads or recipient data to make failures diagnosable.
 
@@ -162,9 +160,15 @@ length; a caller must not parse them as empty messages. The Service Bus adapter
 limits the page to its existing 50 messages and 20-second deadline; other adapters
 must advertise their genuine inspection limits and semantics.
 
-The existing Service Bus-specific inspector remains usable for existing readers
-during staged migration. It keeps the separate raw evidence contract expected
-by those callers. The neutral inspection capability does not settle, abandon,
+For repair custody, optional IDeadLetterEvidenceReader can re-peek one exact
+record using the persisted EvidenceReference from DeadLetterMessage. References
+are distinct from page continuations and source-bound. If the selected row no
+longer exists and a later message is observed, return null, not the later row.
+The consumer must still compare the recorded body digest, message ID digest,
+logical scope and current authorization before doing anything consequential.
+The adapter-local ReadLegacyEvidenceAsync maps an existing trusted native
+sequence to a verified neutral record; the original native inspector remains
+available only for existing custody/migration at the composition boundary. The neutral inspection capability does not settle, abandon,
 delete or replay anything. Dapr does not currently register it.
 
 ## Domain events are not a transactional outbox
