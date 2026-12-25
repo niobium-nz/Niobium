@@ -322,6 +322,7 @@ namespace Niobium.Platform.Tests
         [DataRow("oversize")]
         [DataRow("oversize-stream")]
         [DataRow("duplicate")]
+        [DataRow("mixed-case-duplicate")]
         [DataRow("wrong-type")]
         public async Task Token_exchange_success_requires_bounded_unambiguous_json(string variant)
         {
@@ -330,6 +331,7 @@ namespace Niobium.Platform.Tests
             {
                 "oversize" or "oversize-stream" => ",\"extra\":\"" + new string('a', 256 * 1024) + "\"}",
                 "duplicate" => ",\"access_token\":\"other\"}",
+                "mixed-case-duplicate" => ",\"ACCESS_TOKEN\":\"other\"}",
                 _ => "}",
             };
             using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

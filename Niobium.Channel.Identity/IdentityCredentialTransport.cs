@@ -41,10 +41,11 @@ namespace Niobium.Channel.Identity
                     throw new InvalidDataException("Invalid token exchange response.");
                 // Reject ambiguous recognized fields while permitting RFC
                 // extension properties that the client does not consume.
-                HashSet<string> fields = new(StringComparer.Ordinal);
+                HashSet<string> recognized = new(StringComparer.OrdinalIgnoreCase)
+                    { "access_token", "issued_token_type", "token_type", "expires_in", "scope" };
+                HashSet<string> fields = new(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonProperty property in document.RootElement.EnumerateObject())
-                    if (property.Name is "access_token" or "issued_token_type" or "token_type" or "expires_in" or "scope"
-                        && !fields.Add(property.Name))
+                    if (recognized.Contains(property.Name) && !fields.Add(property.Name))
                         throw new InvalidDataException("Invalid token exchange response.");
                 TokenExchangeResponse? result = document.RootElement.Deserialize(IdentityClientJsonContext.Default.TokenExchangeResponse);
                 if (result == null || String.IsNullOrWhiteSpace(result.AccessToken)
