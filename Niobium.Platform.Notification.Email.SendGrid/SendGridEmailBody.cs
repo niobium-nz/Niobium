@@ -1,4 +1,4 @@
-namespace Niobium.Platform.Notification.Email
+namespace Niobium.Platform.Notification.Email.SendGrid
 {
     public class SendGridEmailBody
     {

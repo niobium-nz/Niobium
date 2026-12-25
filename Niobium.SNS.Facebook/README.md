@@ -59,3 +59,8 @@ Do not reset persisted deduplication on a backend switch.
 Provider reference: [ScrapeCreators posts](https://docs.scrapecreators.com/v1/facebook/profile/posts/),
 [LurkAPI posts](https://lurkapi.com/docs/facebook/profile-posts),
 [LurkAPI profile](https://lurkapi.com/docs/facebook/profile).
+
+
+## Neutral SNS adoption
+
+For provider/platform-neutral application code, register AddFacebookSocialFeed and use the Niobium.SNS ISocialFeedReader contract. The existing backend selection and strict source/media checks remain the same.

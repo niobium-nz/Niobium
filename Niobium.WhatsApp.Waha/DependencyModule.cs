@@ -1,11 +1,28 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Niobium.Platform;
+using Niobium.SNS;
 
 namespace Niobium.WhatsApp.Waha
 {
     public static class DependencyModule
     {
+        public static IServiceCollection AddWahaSocialReader(this IServiceCollection services, string apiKey, int port = 3000)
+        {
+            services.AddWahaReader(apiKey, port);
+            services.AddTransient<ISocialInboundReader>(sp => new WahaSocialReader(sp.GetRequiredService<IWahaReader>()));
+            services.AddTransient<ISocialCapability>(sp => sp.GetRequiredService<ISocialInboundReader>());
+            return services;
+        }
+
+        public static IServiceCollection AddWahaSocialSender(this IServiceCollection services, string apiKey, int port = 3000)
+        {
+            services.AddWahaReceiptSender(apiKey, port);
+            services.AddTransient<ISocialSender>(sp => new WahaSocialSender(sp.GetRequiredService<IWahaReceiptSender>()));
+            services.AddTransient<ISocialCapability>(sp => sp.GetRequiredService<ISocialSender>());
+            return services;
+        }
+
         public static IServiceCollection AddWahaReader(this IServiceCollection services, string apiKey, int port = 3000) =>
             AddClient<IWahaReader>(services, apiKey, port, (client, key) => new WahaReader(client, key));
 
