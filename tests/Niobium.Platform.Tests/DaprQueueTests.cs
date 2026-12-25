@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Niobium.Platform.Tests
@@ -97,7 +98,7 @@ namespace Niobium.Platform.Tests
             services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
             services.AddDaprQueuePublisher(Publisher, new Uri(sidecar.Urls.Single()).Port);
             await using ServiceProvider provider = services.BuildServiceProvider();
-            var client = provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>();
+            var client = provider.GetRequiredService<IMessagePublisher<DispatchPostCommand>>();
             if (status == 204)
             {
                 await client.PublishAsync(Example);
@@ -135,7 +136,7 @@ namespace Niobium.Platform.Tests
                 new Uri(sidecar.Urls.Single()).Port);
             services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
             await using ServiceProvider provider = services.BuildServiceProvider();
-            var client = provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>();
+            var client = provider.GetRequiredService<IMessagePublisher<DispatchPostCommand>>();
             await Assert.ThrowsAsync<HttpRequestException>(() => client.PublishAsync(Example));
             Assert.AreEqual(1, calls);
         }
@@ -146,12 +147,12 @@ namespace Niobium.Platform.Tests
             ServiceCollection services = new();
             services.AddDaprQueuePublisher(new DaprQueue<string>("test"), 1);
             await using ServiceProvider provider = services.BuildServiceProvider();
-            var client = provider.GetRequiredService<IDaprQueuePublisher<string>>();
+            var client = provider.GetRequiredService<IMessagePublisher<string>>();
             await Assert.ThrowsAsync<ArgumentException>(() => client.PublishAsync("raw text"));
         }
 
         private sealed class Handler(Func<DispatchPostCommand, CancellationToken, Task> handle)
-            : IDaprQueueHandler<DispatchPostCommand>
+            : IMessageHandler<DispatchPostCommand>
         {
             public Task HandleAsync(DispatchPostCommand message, CancellationToken token) => handle(message, token);
         }
@@ -161,7 +162,7 @@ namespace Niobium.Platform.Tests
             WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
-            builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>>(_ => handler);
+            builder.Services.AddScoped<IMessageHandler<DispatchPostCommand>>(_ => handler);
             WebApplication app = builder.Build();
             if (remote)
             {

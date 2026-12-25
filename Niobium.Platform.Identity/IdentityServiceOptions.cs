@@ -1,9 +1,7 @@
-﻿namespace Niobium.Platform.Identity
+namespace Niobium.Platform.Identity
 {
     public class IdentityServiceOptions
     {
-        public static IdentityServiceOptions? Instance { get; set; }
-
         public string IDTokenEndpoint { get; set; } = Niobium.Identity.Constants.DefaultIDTokenEndpoint;
 
         public string AccessTokenEndpoint { get; set; } = Niobium.Identity.Constants.DefaultAccessTokenEndpoint;
@@ -32,6 +30,11 @@
 
         /// <summary>Maximum accepted subject assertion characters, within the exchange form's byte limit.</summary>
         public int TokenExchangeSubjectTokenMaximumLength { get; set; } = 65536;
+
+        /// <summary>Use RFC 8693 invalid_request for rejected subject assertions. Enable after
+        /// channel clients understand the Niobium subject-rejection reason; default retains
+        /// the existing invalid_grant behavior for a coordinated rollout.</summary>
+        public bool UseRfc8693SubjectTokenErrors { get; set; }
 
         public string DefaultRole { get; set; } = Niobium.Identity.Constants.DefaultRole;
 

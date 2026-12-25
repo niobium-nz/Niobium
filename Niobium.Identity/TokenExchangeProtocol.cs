@@ -61,10 +61,41 @@ namespace Niobium.Identity
         public string? Scope { get; set; }
     }
 
+    /// <summary>Known token-exchange wire codes. Error response strings remain extensible;
+    /// internal business outcomes, such as TokenExchangeEligibility, are separate values.</summary>
+    public static class TokenExchangeErrorCodes
+    {
+        // RFC 6749 section 5.2, used by RFC 8693 section 2.2.2.
+        public const string InvalidRequest = "invalid_request";
+        public const string InvalidClient = "invalid_client";
+        public const string InvalidGrant = "invalid_grant";
+        public const string InvalidScope = "invalid_scope";
+        public const string UnsupportedGrantType = "unsupported_grant_type";
+
+        // RFC 8693 section 2.2.2.
+        public const string InvalidTarget = "invalid_target";
+
+        // RFC 6749 authorization-endpoint vocabulary, reused here for HTTP 503.
+        public const string TemporarilyUnavailable = "temporarily_unavailable";
+
+        // Existing Niobium application extension (not a standardized OAuth code).
+        public const string RegistrationRequired = "registration_required";
+    }
+
+    /// <summary>Niobium's optional error reason extension, distinct from OAuth wire error values.</summary>
+    public static class TokenExchangeErrorReasons
+    {
+        public const string InvalidSubjectToken = "invalid_subject_token";
+    }
+
     /// <summary>OAuth error response without sensitive input or validation details.</summary>
     public sealed class TokenExchangeError
     {
         [JsonPropertyName("error")]
         public string Error { get; set; } = String.Empty;
+
+        [JsonPropertyName("niobium_error_reason")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Reason { get; set; }
     }
 }

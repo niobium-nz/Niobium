@@ -9,30 +9,24 @@ namespace Niobium.Channel.Identity
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddIdentity(this IServiceCollection services, Action<IdentityServiceOptions> options, bool testMode = false)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddChannel();
 
             services.Configure<IdentityServiceOptions>(o => { options?.Invoke(o); o.Validate(); });
 
-            IHttpClientBuilder httpClientBuilder = services.AddHttpClient<IdentityService>();
-            if (!OperatingSystem.IsBrowser())
-            {
-                httpClientBuilder.ConfigureAutoRedirect(false);
-            }
-            if (!testMode)
-            {
-                httpClientBuilder.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
-            }
+            ConfigureCredentialTransport(services.AddHttpClient<IdentityService>(), testMode);
+            ConfigureCredentialTransport(services.AddHttpClient<VerifiedEmailChallengeClient>(), testMode);
+            ConfigureCredentialTransport(services.AddHttpClient<PasswordIdentityAssertionClient>(), testMode);
+            services.AddTransient<IIdentityAssertionClient<PasswordIdentityCredential>>(
+                provider => provider.GetRequiredService<PasswordIdentityAssertionClient>());
+            services.AddTransient<IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>>(
+                provider => provider.GetRequiredService<VerifiedEmailChallengeClient>());
 
             IHttpClientBuilder httpClientBuilder2 = services.AddHttpClient(Constants.PlatformAPIHttpClientName, (sp, httpClient) =>
             {
@@ -72,6 +66,15 @@ namespace Niobium.Channel.Identity
             services.AddSingleton<IVerifiedIdentityAuthenticator>(sp =>
                 (IVerifiedIdentityAuthenticator)sp.GetRequiredService<IAuthenticator>());
             return services;
+        }
+
+        private static void ConfigureCredentialTransport(IHttpClientBuilder client, bool testMode)
+        {
+            client.RemoveAllLoggers();
+            if (!OperatingSystem.IsBrowser())
+                client.ConfigureAutoRedirect(false);
+            if (!testMode)
+                client.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
         }
     }
 }

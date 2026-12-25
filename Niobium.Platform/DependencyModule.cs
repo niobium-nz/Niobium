@@ -8,19 +8,16 @@ namespace Niobium.Platform
 {
     public static class DependencyModule
     {
-        private static volatile bool added;
-        private static volatile bool used;
-        private static volatile bool loaded;
-        private static volatile bool middlewareRegistered;
+        private static readonly IErrorRetriever Errors = new Platform.InternalErrorRetriever();
+        private sealed class AddedRegistration { }
+        private sealed class UsedRegistration { }
+        private sealed class LoadedRegistration { }
+        private sealed class MiddlewareRegisteredRegistration { }
 
         public static IHostApplicationBuilder AddPlatform(this IHostApplicationBuilder builder)
         {
-            if (added)
-            {
+            if (!builder.Services.TryBeginModuleRegistration<AddedRegistration>())
                 return builder;
-            }
-
-            added = true;
             builder.AddServiceDefaults();
 
             builder.Services.AddProblemDetails();
@@ -40,12 +37,8 @@ namespace Niobium.Platform
 
         public static IApplicationBuilder UsePlatform(this IApplicationBuilder builder)
         {
-            if (used)
-            {
+            if (!PipelineRegistration.TryBegin<UsedRegistration>(builder))
                 return builder;
-            }
-
-            used = true;
 
             builder.UseForwardedHeaders();
             builder.UseRouting();
@@ -66,14 +59,10 @@ namespace Niobium.Platform
 
         public static IServiceCollection AddPlatform(this IServiceCollection services)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
 
-            loaded = true;
-
-            Niobium.InternalError.Register(new Platform.InternalErrorRetriever());
+            Niobium.InternalError.Register(Errors);
             services.AddOptions();
             services.AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>));
             services.AddTransient(typeof(ObjectFactory<>));
@@ -92,12 +81,8 @@ namespace Niobium.Platform
 
         public static IMiddlewareHost UsePlatform(this IMiddlewareHost builder)
         {
-            if (middlewareRegistered)
-            {
+            if (!PipelineRegistration.TryBegin<MiddlewareRegisteredRegistration>(builder.RegistrationIdentity))
                 return builder;
-            }
-
-            middlewareRegistered = true;
 
             builder.UseMiddleware<ErrorHandlingMiddleware>();
             return builder;

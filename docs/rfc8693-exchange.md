@@ -110,9 +110,9 @@ Functions consumers must expose a POST route matching the configured endpoint an
 
 Channel's exchange method no longer reads a token from the `Authorization` response header. Its Identity authentication method and resource-token method remain separate protocols. Update server and client packages together; the owner-approved breaking cutover does not require two permanent dialects.
 
-For current standalone Identity verified-email login, use shared `IdentityService.RequestEmailChallengeAsync(email)` and `RequestVerifiedEmailTokenAsync(email, challengeId, code)`. The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. It accepts only a 200 plus exactly one bearer assertion. This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
+For standalone Identity verified-email login, inject IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> and call BeginAsync(email), then RedeemAsync(new(email, challengeId, code)). The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
 
-The shared client uses source-generated JSON metadata for challenge, exchange and resource-signature wire contracts, including in trimmed Blazor builds. The host UI keeps the challenge/application/mailbox in its pending transaction and obtains the assertion once. Injectable `IVerifiedIdentityAuthenticator.CompleteLoginAsync(assertion, remember)` exchanges that assertion using the same shared transport and establishes ordinary session state only on success; a returned `LoginResult.OAuthError == "registration_required"` permits the UI to call its own protected registration domain API, then retry the same assertion without spending another email challenge. The pending assertion remains caller-owned in memory, not in browser storage or logs. Backend verification of the assertion and grants remains authoritative. Existing `IAuthenticator` login integrations remain source-compatible. In the Blazor WebAssembly client DI provider, the authentication state provider and update event handler alias the same per-browser instance, so sign-in/logout updates protected views without a forced browser reload. This browser singleton composition is not a multi-user server identity-state design. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover exact transport, rejected challenge/redemption, error/retry without duplicate challenge, and the remember choice across automatic renewal, resource-signature caching, reopening, and logout. A session is restored only when a saved Identity assertion exists; stray persisted grants from an older non-remembered session are cleared instead of restoring that session.
+The shared client uses source-generated JSON metadata for challenge, exchange and resource-signature wire contracts, including in trimmed Blazor builds. The host UI keeps the challenge/application/mailbox in its pending transaction and obtains the assertion once. Injectable `IVerifiedIdentityAuthenticator.CompleteLoginAsync(assertion, remember)` exchanges that assertion using the same shared transport and establishes ordinary session state only on success; a returned `LoginResult.Error == "registration_required"` permits the UI to call its own protected registration domain API, then retry the same assertion without spending another email challenge. The pending assertion remains caller-owned in memory, not in browser storage or logs. Backend verification of the assertion and grants remains authoritative. Existing `IAuthenticator` login integrations remain source-compatible. In the Blazor WebAssembly client DI provider, the authentication state provider and update event handler alias the same per-browser instance, so sign-in/logout updates protected views without a forced browser reload. This browser singleton composition is not a multi-user server identity-state design. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover exact transport, rejected challenge/redemption, error/retry without duplicate challenge, and the remember choice across automatic renewal, resource-signature caching, reopening, and logout. A session is restored only when a saved Identity assertion exists; stray persisted grants from an older non-remembered session are cleared instead of restoring that session.
 
 The native client registration disables redirects through the shared client policy, which takes precedence over host-wide redirect defaults. The standard retry policy disables retries for unsafe methods. Native credential POSTs request `Cache-Control: no-store`. Blazor sets browser fetch `redirect: error` and `cache: no-store` without adding an application-authored cross-origin header. The standalone issuer's response cache behavior remains an independent issuer contract; do not infer it from the client options. Configure an equivalent transport when constructing `IdentityService` directly. In a multi-user server UI, keep saved tokens in the individual login transaction.
 
@@ -139,3 +139,91 @@ flowchart TD
 The first release is [5.0.0](https://www.nuget.org/packages/Niobium.Platform.Identity/5.0.0). The diagram records the rollout sequence, not a statement that every consumer is upgraded. Verify the *actual published versions* and resolved graphs before [consumer upgrades](package-upgrades.md). Coordinated rollout includes a real browser sign-in and renewal against the matching environment; backend health probes cannot verify either.
 
 The initial candidate at `20ce75b5d05b50e8afbd943d2ecbf468eaf0f560` failed package vulnerability auditing in [Publish run 48725472887](https://github.com/niobium-nz/Niobium/actions/runs/48725472887). The updated framework pins patched cryptography and Blazor dependencies and covers repeated validation with the same RSA public key and redirect composition in the platform suite. See the [review ledger](authentication-redesign-review.md) for service work that follows framework publication.
+
+
+## Client failure contract and server error vocabulary
+
+Use `Error` on the channel's `AccessTokenResponse` and `LoginResult` for a
+safe machine-readable failure from any authentication method. Challenge requests
+may also return an error; responses with no meaningful error code retain their
+status and challenge information. Only a bounded structured JSON error token is
+accepted; malformed bodies, duplicated properties, arbitrary free text and
+oversized results are status-only. OAuthError is removed from the client models;
+update all callers and any local result serialization. The OAuth protocol's JSON
+property remains error. LoginResult.StatusCode supplies normalized status for the
+known session outcome, so UI logic can distinguish Unauthorized from registration
+or transient conditions. It is nullable for flows without a known status.
+
+The channel's `IdentityService` interprets HTTP 400 + `invalid_grant` as
+Unauthorized on its returned result (not an HTTP status change). The
+authenticator tests that status. Other errors, notably registration required and
+temporary failures, retain their original status and existing handling. RFC 6749
+section 5.2 defines the normal HTTP 400 wire exchange error.
+
+| Wire code | Origin or meaning |
+| --- | --- |
+| invalid_request | RFC 6749 section 5.2 / RFC 8693 section 2.2.2: invalid request |
+| invalid_client, invalid_scope, unsupported_grant_type | RFC 6749 section 5.2 |
+| invalid_target | RFC 8693 section 2.2.2 |
+| invalid_grant | RFC 6749 section 5.2; existing Niobium exchange assertion/eligibility rejection convention; separate RFC 8693 alignment migration tracked |
+| temporarily_unavailable | RFC 6749 section 4.1.2.1 vocabulary; existing exchange convention with HTTP 503 |
+| registration_required | Niobium extension, derived from existing typed application eligibility state |
+
+The shared constants hold recognized *wire strings*, not a closed enum codec.
+Retain unrecognized safe codes without interpreting them as known business states.
+`TokenExchangeEligibility` remains the typed internal domain/host outcome.
+See [RFC 8693 §2.2.2](https://www.rfc-editor.org/rfc/rfc8693#section-2.2.2)
+and [RFC 6749 §5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2).
+
+
+### Coordinated RFC 8693 subject-error migration
+
+New channel clients understand both legacy 400/invalid_grant and 400/invalid_request
+with the exact non-sensitive `niobium_error_reason: invalid_subject_token`
+extension. The latter identifies a rejected assertion, not a request-shape
+or application-selection error, so it can map to Unauthorized internally.
+Do not map every invalid_request to logout.
+
+After affected clients are upgraded and verified, set
+`IdentityServiceOptions.UseRfc8693SubjectTokenErrors` on the exchange host.
+False (the default) preserves the current deployment wire contract.
+True sends RFC 8693's invalid_request for a refused subject and includes
+the extension only when actual assertion/claim validation failed. Invalid
+selection or length errors are ordinary invalid_request, with no session
+reason. Host eligibility, registration and temporary failures retain their
+existing separate behavior. The setting is a compatibility bridge, not a
+reason to postpone adopting the RFC profile in new deployments. Verify old/new
+client behavior in TEST before changing a deployed host's configuration.
+
+### Authentication method boundary
+
+`IIdentityChallengeClient<TSubject,TChallenge,TCredential>` allows each
+challenge method to own its request and response types. The verified-email
+adapter owns the existing email challenge path, code validation and Basic
+redemption envelope; the method-neutral `IdentityService` owns assertion
+exchange and resource authorization, not method-specific credential logic.
+The previous email-only convenience methods on IdentityService are removed;
+email UI must inject the typed challenge client and pass its assertion
+to `IVerifiedIdentityAuthenticator.CompleteLoginAsync`. The common transport
+applies credential endpoint, redirect/cache and retry restrictions to both.
+No additional method is installed or implied merely by AuthenticationKind.
+
+Standalone Identity POST PIN login uses IIdentityAssertionClient<PasswordIdentityCredential>;
+it shares secure transport and bounded assertion parsing with verified email. The older GET
+RequestIDTokenAsync supports its existing legacy protocol and is not a substitute for PIN POST.
+
+
+### Bounded credential responses
+
+Headers-only credential transport uses a single request-wide deadline started
+before sending and carried through response-body parsing. The 30-second cap
+matches the standard total resilience budget; an explicitly shorter
+HttpClient.Timeout or caller cancellation wins. This also bounds browser and
+method-specific assertion/challenge operations even after headers have arrived.
+A canceled or stalled body does not become a valid OAuth rejection by inference.
+
+Verified-email challenge receipts remain strictly bounded to 1 KiB and failure
+JSON to 4 KiB. A successful token exchange must be JSON at most 256 KiB,
+unambiguous for recognized RFC fields and valid for the requested access-token
+type. Extra extension fields are ignored within that size bound. Credentials,
+assertions and raw provider bodies are not logged or echoed.

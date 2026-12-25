@@ -196,6 +196,28 @@ namespace Niobium.Platform.Tests
                 new JsonSerializerOptions(JsonSerializerDefaults.Web)).AsTask();
         }
 
+        [TestMethod]
+        public async Task Rfc_mode_rejects_subject_with_distinct_reason_but_not_malformed_application_selection()
+        {
+            using Fixture fixture = new(multiple: true);
+            fixture.Configured.UseRfc8693SubjectTokenErrors = true;
+            DefaultHttpContext invalid = await fixture.Exchange(fixture.AppA, fixture.AppA.ToString("D"),
+                assertion: fixture.AssertFor(fixture.AppB));
+            Assert.AreEqual(400, invalid.Response.StatusCode);
+            invalid.Response.Body.Position = 0;
+            var rejected = await System.Text.Json.JsonSerializer.DeserializeAsync<TokenExchangeError>(invalid.Response.Body);
+            Assert.AreEqual("invalid_request", rejected?.Error);
+            Assert.AreEqual("invalid_subject_token", rejected?.Reason);
+
+            DefaultHttpContext malformed = await fixture.Exchange(fixture.AppA);
+            Assert.AreEqual(400, malformed.Response.StatusCode);
+            malformed.Response.Body.Position = 0;
+            var bad = await System.Text.Json.JsonSerializer.DeserializeAsync<TokenExchangeError>(malformed.Response.Body);
+            Assert.AreEqual("invalid_request", bad?.Error);
+            Assert.IsNull(bad?.Reason);
+            fixture.AssertNoEntitlementWork();
+        }
+
         private sealed class Fixture : IDisposable
         {
             private readonly RSA rsa = RSA.Create(2048);

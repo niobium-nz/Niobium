@@ -34,14 +34,4 @@ namespace Niobium.Messaging.Dapr
         }
     }
 
-    public interface IDaprQueuePublisher<in T> where T : class
-    {
-        Task PublishAsync(T message, CancellationToken cancellationToken = default);
-    }
-
-    /// <summary>Return normally only when all required operations have succeeded.</summary>
-    public interface IDaprQueueHandler<in T> where T : class
-    {
-        Task HandleAsync(T message, CancellationToken cancellationToken);
-    }
 }

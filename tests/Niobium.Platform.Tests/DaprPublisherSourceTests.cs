@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Niobium.Platform.Tests
@@ -20,7 +21,7 @@ namespace Niobium.Platform.Tests
         private static readonly DaprPublisherSource Edge = new("edge", "edge-bus");
         private static readonly DaprPublisherSource Recovery = new("recovery", "recovery-bus");
 
-        private sealed class Handler : IDaprQueueHandler<DispatchPostCommand>
+        private sealed class Handler : IMessageHandler<DispatchPostCommand>
         {
             public int Calls;
             public bool Fail;
@@ -39,7 +40,7 @@ namespace Niobium.Platform.Tests
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
-            builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>>(_ => handler);
+            builder.Services.AddScoped<IMessageHandler<DispatchPostCommand>>(_ => handler);
             return builder.Build();
         }
 

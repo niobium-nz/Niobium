@@ -8,25 +8,21 @@ namespace Niobium.Platform.Identity
 {
     public static class DependencyModule
     {
-        private static volatile bool added;
-        private static volatile bool used;
-        private static volatile bool middlewareRegistered;
+        private sealed class AddedRegistration { }
+        private sealed class UsedRegistration { }
+        private sealed class MiddlewareRegisteredRegistration { }
 
         public static void AddIdentity(this IHostApplicationBuilder builder)
             => builder.Services.AddIdentity(builder.Configuration.GetSection(nameof(IdentityServiceOptions)).Bind);
 
         public static IServiceCollection AddIdentity(this IServiceCollection services, Action<IdentityServiceOptions>? identityOptions)
         {
-            if (added)
-            {
+            if (!services.TryBeginModuleRegistration<AddedRegistration>())
                 return services;
-            }
-
-            added = true;
 
             services.AddPlatform();
 
-            services.Configure<IdentityServiceOptions>(o => { identityOptions?.Invoke(o); o.Validate(); IdentityServiceOptions.Instance = o; });
+            services.Configure<IdentityServiceOptions>(o => { identityOptions?.Invoke(o); o.Validate(); });
 
             services.AddTransient<PrincipalParser>();
             services.AddTransient<ISignatureService, SignatureService>();
@@ -40,12 +36,8 @@ namespace Niobium.Platform.Identity
 
         public static IApplicationBuilder UsePlatformIdentity(this IApplicationBuilder builder)
         {
-            if (used)
-            {
+            if (!PipelineRegistration.TryBegin<UsedRegistration>(builder))
                 return builder;
-            }
-
-            used = true;
 
             builder.UsePlatform();
             builder.ToMiddlewareHost().UsePlatformIdentity();
@@ -54,12 +46,8 @@ namespace Niobium.Platform.Identity
 
         public static IMiddlewareHost UsePlatformIdentity(this IMiddlewareHost builder)
         {
-            if (middlewareRegistered)
-            {
+            if (!PipelineRegistration.TryBegin<MiddlewareRegisteredRegistration>(builder.RegistrationIdentity))
                 return builder;
-            }
-
-            middlewareRegistered = true;
 
             builder.UsePlatform();
             builder.UseMiddleware<BearerTokenMiddleware>();

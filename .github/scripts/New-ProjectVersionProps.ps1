@@ -23,7 +23,8 @@ $selectedFullPaths = @($selectedProjectPaths | ForEach-Object {
 
 # A package introduced after a release-line baseline may have no X.Y.0.
 # Resolve only dependencies of selected packable projects, not unrelated
-# package IDs. Keep the existing .0 convention where it really exists.
+# package IDs. Source is current main, not necessarily its .0 baseline; select
+# a real latest prior stable same-line floor (including .0 if it is latest).
 $versionOverrides = [ordered]@{}
 foreach ($selectedPath in $selectedFullPaths) {
 	$versionOverrides[$selectedPath] = "$BaseVersion.$RunNumber"
@@ -71,15 +72,16 @@ if ($ResolvePublishedDependencyFloors) {
 
 		if (-not $projectInfo.IsPackable -or $versionOverrides.Contains($path)) { continue }
 		$versions = @(& $ReadPublishedVersionIndex $projectInfo.PackageId)
-		if ($versions -contains "$BaseVersion.0") { continue }
 		$pattern = '^' + [regex]::Escape($BaseVersion) + '\.[0-9]+$'
 		$priorVersions = @($versions | Where-Object { $_ -match $pattern } | ForEach-Object { [version] $_ } |
 			Where-Object { $_.Build -le [int] $RunNumber } | Sort-Object -Descending)
 		if ($priorVersions.Count -eq 0) {
 			throw "No published stable $BaseVersion dependency version exists for $($projectInfo.PackageId). Select it for an authorized release before packaging its consumers."
 		}
-		$versionOverrides[$path] = $priorVersions[0].ToString(3)
-		Write-Host "Using published dependency floor $($projectInfo.PackageId) $($versionOverrides[$path]) because $BaseVersion.0 is unavailable."
+		$floor = $priorVersions[0].ToString(3)
+		if ($floor -eq "$BaseVersion.0") { continue }
+		$versionOverrides[$path] = $floor
+		Write-Host "Using latest previously published stable dependency floor $($projectInfo.PackageId) $floor."
 	}
 }
 

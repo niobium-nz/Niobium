@@ -141,7 +141,15 @@ try {
 		return @('4.0.0', '4.0.8')
 	}
 	[xml] $baselineProps = Get-Content -LiteralPath $propsPath
-	Assert-Equal -Expected 1 -Actual @($baselineProps.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') }).Count -Message 'Keep the existing published baseline where present.'
+	Assert-SequenceEqual -Expected @('4.0.15','4.0.8') -Actual @($baselineProps.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') } | ForEach-Object BUILD_BUILDNUMBER) -Message 'Prefer latest compatible published stable floor over an older .0 source baseline.'
+	& $cleanup -RepositoryRoot $tempRoot
+
+	& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson '["A/A.csproj"]' -ResolvePublishedDependencyFloors -ReadPublishedVersionIndex {
+		param($PackageId)
+		return @('4.0.0', '4.0.16', '4.0.8-preview.1')
+	}
+	[xml] $onlyBaselineProps = Get-Content -LiteralPath $propsPath
+	Assert-Equal -Expected 1 -Actual @($onlyBaselineProps.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') }).Count -Message 'Use .0 only when it is the latest compatible previously released stable package.'
 	& $cleanup -RepositoryRoot $tempRoot
 
 	$missingFloorFailed = $false
