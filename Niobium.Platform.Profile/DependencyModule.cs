@@ -6,16 +6,12 @@ namespace Niobium.Platform.Profile
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static void AddProfile(this IHostApplicationBuilder builder, bool useServicePrincipalAuthentication = false)
         {
-            if (loaded)
-            {
+            if (!builder.Services.TryBeginModuleRegistration<LoadedRegistration>())
                 return;
-            }
-
-            loaded = true;
 
             Niobium.Profile.DependencyModule.AddProfile(builder);
 

@@ -8,16 +8,12 @@ namespace Niobium.Channel.Identity.Blazor
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddIdentityBlazor(this IServiceCollection services, Action<IdentityServiceOptions>? options = null, bool testMode = false)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             if (options != null)
             {

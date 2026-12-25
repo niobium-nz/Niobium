@@ -6,7 +6,7 @@ namespace Niobium.Database.StorageTable
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static TBuilder AddDatabase<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
         {
@@ -16,12 +16,8 @@ namespace Niobium.Database.StorageTable
 
         public static IServiceCollection AddDatabase(this IServiceCollection services, Action<StorageTableOptions>? options = null)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.Configure<StorageTableOptions>(o => options?.Invoke(o));
             services.AddTransient<IAzureTableClientFactory, AzureTableClientFactory>();

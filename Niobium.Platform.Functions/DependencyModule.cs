@@ -10,17 +10,13 @@ namespace Niobium.Platform.Functions
 {
     public static class DependencyModule
     {
-        private static volatile bool added;
-        private static volatile bool used;
+        private sealed class AddedRegistration { }
+        private sealed class UsedRegistration { }
 
         public static TBuilder AddPlatform<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
         {
-            if (added)
-            {
+            if (!builder.Services.TryBeginModuleRegistration<AddedRegistration>())
                 return builder;
-            }
-
-            added = true;
             builder.AddServiceDefaults();
 
             if (!String.IsNullOrEmpty(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
@@ -37,12 +33,8 @@ namespace Niobium.Platform.Functions
 
         public static TBuilder UsePlatform<TBuilder>(this TBuilder builder) where TBuilder : IFunctionsWorkerApplicationBuilder
         {
-            if (used)
-            {
+            if (!PipelineRegistration.TryBegin<UsedRegistration>(builder))
                 return builder;
-            }
-
-            used = true;
             builder.UseMiddleware<FunctionContextAccessorMiddleware>();
             builder.ToMiddlewareHost().UsePlatform();
             return builder;

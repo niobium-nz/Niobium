@@ -7,7 +7,7 @@ namespace Niobium.Platform.OpenAI
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static void AddOpenAI(this IHostApplicationBuilder builder)
         {
@@ -18,12 +18,8 @@ namespace Niobium.Platform.OpenAI
             this IServiceCollection services,
             Action<OpenAIServiceOptions>? options)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             services.AddPlatform();
 

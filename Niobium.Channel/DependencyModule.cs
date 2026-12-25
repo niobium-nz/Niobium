@@ -4,18 +4,15 @@ namespace Niobium.Channel
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private static readonly IErrorRetriever Errors = new InternalErrorRetriever();
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddChannel(this IServiceCollection services)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
 
-            loaded = true;
-
-            InternalError.Register(new InternalErrorRetriever());
+            InternalError.Register(Errors);
             services.AddOptions();
             services.AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>));
             services.AddTransient(typeof(ObjectFactory<>));

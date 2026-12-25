@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Niobium
 {
@@ -44,15 +44,19 @@ namespace Niobium
 
         public static void Register(IErrorRetriever retriever)
         {
-            if (!errorRetrievers.Contains(retriever))
+            lock (errorRetrievers)
             {
-                errorRetrievers.Add(retriever);
+                if (!errorRetrievers.Contains(retriever))
+                    errorRetrievers.Add(retriever);
             }
         }
 
         public static bool TryGet(int code, [NotNullWhen(true)] out string? value)
         {
-            foreach (IErrorRetriever errorRetriever in errorRetrievers)
+            IErrorRetriever[] snapshot;
+            lock (errorRetrievers)
+                snapshot = errorRetrievers.ToArray();
+            foreach (IErrorRetriever errorRetriever in snapshot)
             {
                 if (errorRetriever.TryGet($"{KeyPrefix}{code}", out value))
                 {

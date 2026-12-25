@@ -5,16 +5,12 @@ namespace Niobium.Channel.Speech.Blazor
 {
     public static class DependencyModule
     {
-        private static volatile bool loaded;
+        private sealed class LoadedRegistration { }
 
         public static IServiceCollection AddSpeechBlazor(this IServiceCollection services, Action<IdentityServiceOptions>? identityOptions = null)
         {
-            if (loaded)
-            {
+            if (!services.TryBeginModuleRegistration<LoadedRegistration>())
                 return services;
-            }
-
-            loaded = true;
 
             if (identityOptions != null)
             {

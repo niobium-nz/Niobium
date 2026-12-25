@@ -1,10 +1,30 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 
 namespace Niobium
 {
     public static class IServiceCollectionExtensions
     {
+        private sealed class RegistrationMarker<TModule> { }
+
+        public static bool IsModuleRegistered<TModule>(this IServiceCollection services)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            return services.Any(descriptor => descriptor.ServiceType == typeof(RegistrationMarker<TModule>));
+        }
+
+        /// <summary>Marks one module registration on this collection, not on the process.
+        /// As with ordinary service registration, compose a collection on one thread.
+        /// Reuse the same marker type for all paths that configure the same module.</summary>
+        public static bool TryBeginModuleRegistration<TModule>(this IServiceCollection services)
+        {
+            if (services.IsModuleRegistered<TModule>())
+                return false;
+            services.AddSingleton(new RegistrationMarker<TModule>());
+            return true;
+        }
+
+
         public static IServiceCollection RegisterDomainComponents(this IServiceCollection services, Type anyTypeFromAssembly)
         {
             var implementations = anyTypeFromAssembly.Assembly.GetTypes().Where(t => t.IsClass && !t.IsAbstract);
