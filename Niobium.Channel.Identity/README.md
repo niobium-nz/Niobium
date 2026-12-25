@@ -40,6 +40,19 @@ Inject and use the provided services in your application:
 - `IAuthenticator` provides methods for login, logout, and authentication state.
 - Use login commands (e.g., `TOTPLoginCommand`) for advanced scenarios.
 
+### Assertion-only clients
+
+The shared `IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>`
+and `IIdentityAssertionClient<PasswordIdentityCredential>` expose credential-specific
+operations separately from `IdentityService` token exchange. The standard
+`AddIdentity` registration supplies the typed clients. A server-side adapter that
+selects the registered application per operation may instead construct
+`VerifiedEmailChallengeClient` or `PasswordIdentityAssertionClient` with a
+credential-safe `HttpClient` and an immutable
+`IdentityAssertionOptions(app, identityOrigin, "/auth")`. It need not invent
+access-token or resource-token endpoints. Resolve the origin from trusted
+registration, with no redirect, credential logging or unsafe POST retry.
+
 ### 4. Integration with Other Niobium Packages
 Niobium.Channel.Identity is designed to work seamlessly with:
 - `Niobium.Channel.Identity.Blazor` for Blazor UI integration

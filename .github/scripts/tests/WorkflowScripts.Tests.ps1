@@ -123,6 +123,46 @@ try {
 	& $cleanup -RepositoryRoot $tempRoot
 	Assert-Equal -Expected $false -Actual (Test-Path -LiteralPath $propsPath) -Message 'Cleanup should remove generated props.'
 
+	# New package C was introduced after the 4.0.0 line; A uses it via
+	# non-packable B. Resolve an actual existing stable floor, not a
+	# fictitious .0 or a future/unrelated/pre-release version.
+	& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson '["A/A.csproj"]' -ResolvePublishedDependencyFloors -ReadPublishedVersionIndex {
+		param($PackageId)
+		if ($PackageId -ne 'C') { throw "Unexpected index request for $PackageId." }
+		return @('4.0.3', '4.0.8', '4.0.16', '4.0.12-preview.1', '4.1.0')
+	}
+	[xml] $resolved = Get-Content -LiteralPath $propsPath
+	$resolvedOverrides = @($resolved.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') } | ForEach-Object BUILD_BUILDNUMBER)
+	Assert-SequenceEqual -Expected @('4.0.15','4.0.8') -Actual $resolvedOverrides -Message 'Use a real stable previous published floor for a late-added dependency.'
+	& $cleanup -RepositoryRoot $tempRoot
+
+	& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson '["A/A.csproj"]' -ResolvePublishedDependencyFloors -ReadPublishedVersionIndex {
+		param($PackageId)
+		return @('4.0.0', '4.0.8')
+	}
+	[xml] $baselineProps = Get-Content -LiteralPath $propsPath
+	Assert-SequenceEqual -Expected @('4.0.15','4.0.8') -Actual @($baselineProps.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') } | ForEach-Object BUILD_BUILDNUMBER) -Message 'Prefer latest compatible published stable floor over an older .0 source baseline.'
+	& $cleanup -RepositoryRoot $tempRoot
+
+	& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson '["A/A.csproj"]' -ResolvePublishedDependencyFloors -ReadPublishedVersionIndex {
+		param($PackageId)
+		return @('4.0.0', '4.0.16', '4.0.8-preview.1')
+	}
+	[xml] $onlyBaselineProps = Get-Content -LiteralPath $propsPath
+	Assert-Equal -Expected 1 -Actual @($onlyBaselineProps.Project.PropertyGroup | Where-Object { $_.HasAttribute('Condition') }).Count -Message 'Use .0 only when it is the latest compatible previously released stable package.'
+	& $cleanup -RepositoryRoot $tempRoot
+
+	$missingFloorFailed = $false
+	try {
+		& $versionGenerator -RepositoryRoot $tempRoot -BaseVersion '4.0' -RunNumber '15' -SelectedProjectPathsJson '["A/A.csproj"]' -ResolvePublishedDependencyFloors -ReadPublishedVersionIndex {
+			param($PackageId)
+			return @('4.0.16', '4.0.6-preview.1', '4.1.0')
+		}
+	}
+	catch { $missingFloorFailed = $true }
+	Assert-Equal -Expected $true -Actual $missingFloorFailed -Message 'Never package a consumer against a dependency version that is not published.'
+	Assert-Equal -Expected $false -Actual (Test-Path -LiteralPath $propsPath) -Message 'Fail before writing a version config when a published floor cannot be resolved.'
+
 	$releaseDirectory = Join-Path $tempRoot 'Package/bin/Release'
 	$null = New-Item -ItemType Directory -Path $releaseDirectory
 	$expectedPackage = Join-Path $releaseDirectory 'Example.Package.4.0.62.nupkg'
