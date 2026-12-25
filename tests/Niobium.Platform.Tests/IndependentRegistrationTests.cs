@@ -69,6 +69,7 @@ namespace Niobium.Platform.Tests
             Assert.AreEqual("second", b.GetRequiredService<IOptions<ServerOptions>>().Value.DefaultRole);
             Assert.IsNotNull(a.GetRequiredService<PrincipalParser>());
             Assert.IsNotNull(b.GetRequiredService<PrincipalParser>());
+            Assert.IsNull(typeof(ServerOptions).GetProperty("Instance", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public));
         }
 
         private sealed class MiddlewareRecorder(object owner, List<Type> entries) : IMiddlewareHost

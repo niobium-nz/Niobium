@@ -22,7 +22,7 @@ namespace Niobium.Platform.Identity
 
             services.AddPlatform();
 
-            services.Configure<IdentityServiceOptions>(o => { identityOptions?.Invoke(o); o.Validate(); IdentityServiceOptions.Instance = o; });
+            services.Configure<IdentityServiceOptions>(o => { identityOptions?.Invoke(o); o.Validate(); });
 
             services.AddTransient<PrincipalParser>();
             services.AddTransient<ISignatureService, SignatureService>();
