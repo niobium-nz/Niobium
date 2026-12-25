@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.WhatsApp.Waha;
+using Niobium.SNS;
 
 namespace Niobium.Platform.Tests;
 
@@ -88,6 +89,32 @@ public sealed class WahaReceiptTests
         wire.LoseResponse = true;
         await Assert.ThrowsExactlyAsync<WahaException>(() => sender.SendImageWithReceiptAsync(Group, new("image/jpeg", Jpeg), ""));
         Assert.HasCount(4, wire.Paths);
+    }
+
+    [TestMethod]
+    public async Task NeutralSenderExposesScopedReceiptWithoutReaderOrAdmin()
+    {
+        using Wire wire = new();
+        ServiceCollection services = new();
+        services.AddWahaSocialSender("synthetic-key");
+        services.AddHttpClient(typeof(IWahaSender).FullName!).AddHttpMessageHandler(() => wire);
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        ISocialSender sender = provider.GetRequiredService<ISocialSender>();
+        Assert.AreEqual(SocialChannel.WhatsApp, sender.Channel);
+        Assert.AreEqual(SocialFeatures.SendText | SocialFeatures.SendImage, sender.Features);
+        Assert.IsNull(provider.GetService<ISocialInboundReader>());
+        Assert.IsNull(provider.GetService<IWahaGroupAdmin>());
+        Assert.IsNull(provider.GetService<IWahaExistingLinkInvitation>());
+        var destination = new SocialEndpoint(SocialChannel.WhatsApp, Group);
+        var receipt = await sender.SendTextAsync(destination, "fixture");
+        Assert.AreEqual(64, receipt.ProviderIdentitySha256.Length);
+        var image = await sender.SendImageAsync(destination, new SocialMediaContent("image/jpeg", Jpeg), "");
+        Assert.AreEqual(receipt.ProviderIdentitySha256, image.ProviderIdentitySha256);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => sender.SendTextAsync(new(SocialChannel.Facebook, Group), "wrong"));
+        wire.LoseResponse = true;
+        var error = await Assert.ThrowsExactlyAsync<SocialException>(() => sender.SendTextAsync(destination, "lost"));
+        Assert.AreEqual(SocialFailure.SendUnconfirmed, error.Reason);
+        Assert.HasCount(3, wire.Paths);
     }
 
     [TestMethod]

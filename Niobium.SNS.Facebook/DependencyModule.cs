@@ -12,6 +12,14 @@ namespace Niobium.SNS.Facebook
 
     public static class DependencyModule
     {
+        public static IServiceCollection AddFacebookSocialFeed(this IServiceCollection services, FacebookPageProvider provider, string apiKey)
+        {
+            services.AddFacebookPageReader(provider, apiKey);
+            services.AddTransient<ISocialFeedReader>(sp => new FacebookSocialFeed(sp.GetRequiredService<IFacebookPageReader>()));
+            services.AddTransient<ISocialCapability>(sp => sp.GetRequiredService<ISocialFeedReader>());
+            return services;
+        }
+
         public static IServiceCollection AddFacebookPageReader(this IServiceCollection services, FacebookPageProvider provider, string apiKey)
         {
             if (provider is not (FacebookPageProvider.ScrapeCreators or FacebookPageProvider.LurkApi))

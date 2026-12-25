@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
+using Niobium.SNS;
 using Niobium.SNS.Facebook;
 
 namespace Niobium.Platform.Tests
@@ -252,11 +253,42 @@ namespace Niobium.Platform.Tests
                 .AddFacebookPageReader(FacebookPageProvider.LurkApi, Key));
         }
 
-        private static ServiceProvider Host(FacebookPageProvider provider, Fixture fixture)
+        [TestMethod]
+        public async Task NeutralFeedPreservesIdentityAndMediaAcrossBothProviders()
+        {
+            foreach (FacebookPageProvider provider in Enum.GetValues<FacebookPageProvider>())
+            {
+                object post = provider == FacebookPageProvider.ScrapeCreators
+                    ? new { id = Post, author = Owner, parent_publication_time = Published, url = Link, text = Caption, images = new[] { Photo1 } }
+                    : new { post_id = Post, author = Owner, created_at = Published.ToUnixTimeSeconds(), url = Link, text = Caption, media = new[] { Image(Photo1) } };
+                using var fixture = new Fixture(provider, Wire(Batch([post])), Photo("image/jpeg", [255,216,255,77]));
+                await using ServiceProvider host = Host(provider, fixture, neutral: true);
+                ISocialFeedReader reader = host.GetRequiredService<ISocialFeedReader>();
+                Assert.AreEqual(SocialChannel.Facebook, reader.Channel);
+                Assert.AreEqual(SocialFeatures.PublicFeed | SocialFeatures.MediaDownload, reader.Features);
+                Assert.IsNull(host.GetService<ISocialSender>());
+                var batch = await reader.ReadKnownAsync(new(SocialChannel.Facebook, Page)).FirstAsync();
+                var publication = batch.Publications.Single();
+                Assert.AreEqual(Page, publication.Source.Id);
+                Assert.AreEqual(Post, publication.Id);
+                Assert.AreEqual(Published, publication.PublishedAt);
+                Assert.AreEqual(Caption, publication.Text);
+                Assert.AreEqual(Link, publication.Permalink);
+                var media = publication.Media.Single();
+                Assert.AreEqual("image/jpeg", (await reader.DownloadAsync(media)).ContentType);
+                await Assert.ThrowsExactlyAsync<ArgumentException>(() => host.GetRequiredService<ISocialFeedReader>().DownloadAsync(media));
+                Assert.AreEqual(2, fixture.Requests.Count);
+            }
+        }
+
+        private static ServiceProvider Host(FacebookPageProvider provider, Fixture fixture, bool neutral = false)
         {
             ServiceCollection services = new();
             services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
-            services.AddFacebookPageReader(provider, Key);
+            if (neutral)
+                services.AddFacebookSocialFeed(provider, Key);
+            else
+                services.AddFacebookPageReader(provider, Key);
             services.AddHttpClient(ClientName).AddHttpMessageHandler(() => fixture);
             return services.BuildServiceProvider();
         }

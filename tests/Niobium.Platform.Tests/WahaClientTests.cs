@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Niobium.WhatsApp.Waha;
+using Niobium.SNS;
 
 namespace Niobium.Platform.Tests
 {
@@ -368,6 +369,35 @@ namespace Niobium.Platform.Tests
 
         private static WahaMessage? Parse(IWahaReader reader, JsonObject envelope) =>
             reader.ReadMessage(Encoding.UTF8.GetBytes(envelope.ToJsonString()), Group);
+
+        [TestMethod]
+        public async Task NeutralInboundMapsOnlyTheExpectedSourceAndOriginalMedia()
+        {
+            await using WebApplication host = Host();
+            host.MapGet("/api/files/default/test.jpg", () => Results.Bytes(Jpeg, "image/jpeg"));
+            await host.StartAsync();
+            await using ServiceProvider provider = new ServiceCollection().AddWahaSocialReader(ReaderKey, Port(host)).BuildServiceProvider();
+            ISocialInboundReader reader = provider.GetRequiredService<ISocialInboundReader>();
+            Assert.AreEqual(SocialFeatures.InboundEvent | SocialFeatures.MediaDownload, reader.Features);
+            Assert.IsNull(provider.GetService<ISocialSender>());
+            Assert.IsNull(provider.GetService<IWahaGroupAdmin>());
+            JsonObject envelope = Incoming(Port(host));
+            SocialEndpoint source = new(SocialChannel.WhatsApp, Group);
+            SocialPublication? parsed = reader.ReadEvent(Encoding.UTF8.GetBytes(envelope.ToJsonString()), source);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual(source, parsed.Source);
+            Assert.AreEqual("message-id", parsed.Id);
+            Assert.AreEqual("caption", parsed.Text);
+            var media = parsed.Media.Single();
+            CollectionAssert.AreEqual(Jpeg, (await reader.DownloadAsync(media)).Bytes.ToArray());
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => provider.GetRequiredService<ISocialInboundReader>().DownloadAsync(media));
+            envelope["payload"]!["from"] = "2000-11@g.us";
+            Assert.IsNull(reader.ReadEvent(Encoding.UTF8.GetBytes(envelope.ToJsonString()), source));
+            Assert.ThrowsExactly<ArgumentException>(() => reader.ReadEvent(Encoding.UTF8.GetBytes(envelope.ToJsonString()),
+                new(SocialChannel.Facebook, Group)));
+            Assert.IsFalse(typeof(ISocialSender).Assembly.GetReferencedAssemblies().Any(a =>
+                a.Name!.StartsWith("Niobium.WhatsApp", StringComparison.Ordinal) || a.Name.StartsWith("Niobium.SNS.", StringComparison.Ordinal)));
+        }
 
         [TestMethod]
         public async Task ReaderAcceptsOnlyMatchingGroupEventsAndItsOwnLocalFiles()
