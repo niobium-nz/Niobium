@@ -28,7 +28,21 @@ dependency baseline for the new line. Later releases use
 dependents. A dependent integration library can therefore receive a new version
 even when its own source did not change.
 
-Later releases keep unchanged dependencies at the published `.0` minimum.
+Later releases compile against the current source of unchanged dependency
+projects, which may use a newer API than the release-line `.0` baseline. The
+workflow resolves the referenced unchanged packable dependencies of selected
+packages from the official public NuGet version index. It uses their **latest
+previously published stable version in the same release line** (never a future
+workflow revision or pre-release). A `.0` floor is used only if it is actually
+the latest eligible stable release. For example, an Identity adapter compiled
+after independent host registration introduced PipelineRegistration must not
+declare a minimum Platform version that predates that API. Packages introduced
+partway through a line, such as SNS and SendGrid, also receive real floors
+without a manual publishing step. If no compatible version is published, the
+workflow fails before packaging the consumer. Keep ordered main releases
+published and verified; an unpublished changed dependency cannot be assumed
+to be available in the feed.
+
 Check each package for the latest available version. Root documentation changes
 alone select no packages. The `buildAllProjects` workflow input selects all
 projects. Pull request runs build and test without publishing packages.
@@ -56,10 +70,10 @@ The three extra Server references to Platform, Abstractions and Helper are redun
 
 ### Package metadata limitation in 4.2 releases
 
-[New-ProjectVersionProps.ps1](../.github/scripts/New-ProjectVersionProps.ps1) gives
-selected projects the release version and unselected projects the base version
-`4.2.0`. That base can appear as a minimum dependency in the generated packages,
-even when no 4.2.0 version exists on NuGet.org.
+The historical version of [New-ProjectVersionProps.ps1](../.github/scripts/New-ProjectVersionProps.ps1)
+gave selected projects the release version and unselected projects the base version
+`4.2.0`. That base could appear as a minimum dependency in generated packages,
+even when no corresponding version existed on NuGet.org.
 
 For example, the published 4.2.70 StorageTable, Blob and ServiceBus integration
 packages request their respective adapter packages at a minimum of 4.2.0. In
@@ -67,8 +81,8 @@ Notification's upgraded graph, NuGet resolves the available 4.2.66 adapters and
 reports NU1603 for these three dependencies. This is a release-metadata limitation,
 not a missing assembly or a reason to restore redundant consumer references.
 Keep the warning visible and record the actual resolved versions and compatibility
-checks. Correcting the minimum versions belongs in a separate framework packaging
-change and release; this documentation does not change the publishing scripts.
+checks. The current floor resolution described above corrects new releases; it
+does not retrospectively change metadata in published 4.2 packages.
 
 ## Consumer checklist
 

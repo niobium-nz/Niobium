@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Niobium.Identity;
 using static Niobium.Channel.Identity.IdentityCredentialTransport;
@@ -13,22 +14,37 @@ namespace Niobium.Channel.Identity
     }
 
     /// <summary>Acquires a verified Identity assertion through the email-specific protocol.</summary>
-    public sealed class VerifiedEmailChallengeClient(HttpClient httpClient, IOptions<IdentityServiceOptions> options)
+    public sealed class VerifiedEmailChallengeClient
         : IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>
     {
+        private readonly HttpClient httpClient;
+        private readonly IdentityAssertionOptions configured;
+
+        [ActivatorUtilitiesConstructor]
+        public VerifiedEmailChallengeClient(HttpClient httpClient, IOptions<IdentityServiceOptions> options)
+            : this(httpClient, IdentityAssertionOptions.From(options.Value)) { }
+
+        /// <summary>Creates an assertion-only client for a registered application. The caller
+        /// must provide a credential-safe HttpClient that does not redirect credential requests,
+        /// log credentials or retry unsafe requests.</summary>
+        public VerifiedEmailChallengeClient(HttpClient httpClient, IdentityAssertionOptions options)
+        {
+            this.httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+            configured = options ?? throw new ArgumentNullException(nameof(options));
+        }
+
         public AuthenticationKind Kind => AuthenticationKind.Email;
 
         /// <summary>Starts a verified-email challenge for the configured logical application.</summary>
         public async Task<EmailChallengeResponse> BeginAsync(string email, CancellationToken cancellationToken = default)
         {
-            IdentityServiceOptions configured = options.Value;
             ValidateEmailIdentity(configured.App, email);
             Uri url = SecureEndpoint($"{configured.IDTokenHost.TrimEnd('/')}/applications/{configured.App:D}/email-challenges");
             using HttpRequestMessage request = new(HttpMethod.Post, url)
             {
                 Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
             };
-            ConfigureCredentialRequest(configured, request);
+            ConfigureCredentialRequest(configured.ConfigureBrowserCredentialRequest, request);
             using CancellationTokenSource deadline = StartCredentialDeadline(httpClient, cancellationToken);
             using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.Accepted)
@@ -69,7 +85,6 @@ namespace Niobium.Channel.Identity
         {
             ArgumentNullException.ThrowIfNull(credential);
             (string email, Guid challengeId, string code) = credential;
-            IdentityServiceOptions configured = options.Value;
             ValidateEmailIdentity(configured.App, email);
             if (challengeId == Guid.Empty || code == null || code.Length != 8 || !code.All(Char.IsAsciiDigit))
                 throw new ArgumentException("A nonempty challenge and eight ASCII digits are required.");

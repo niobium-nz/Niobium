@@ -72,10 +72,13 @@ namespace Niobium.Channel.Identity
         }
 
         internal static void ConfigureCredentialRequest(IdentityServiceOptions configured, HttpRequestMessage request)
+            => ConfigureCredentialRequest(configured.ConfigureBrowserTokenExchangeRequest, request);
+
+        internal static void ConfigureCredentialRequest(Action<HttpRequestMessage>? configureBrowser, HttpRequestMessage request)
         {
             if (OperatingSystem.IsBrowser())
             {
-                Action<HttpRequestMessage> configure = configured.ConfigureBrowserTokenExchangeRequest
+                Action<HttpRequestMessage> configure = configureBrowser
                     ?? throw new InvalidOperationException("The browser credential transport must disable redirects.");
                 configure(request);
             }
@@ -89,7 +92,7 @@ namespace Niobium.Channel.Identity
         // POST assertion acquisition is shared across method-specific credential adapters.
         // Do not retry or redirect an unsafe credential POST; retain its exact method grammar.
         internal static async Task<AccessTokenResponse> RequestAssertionAsync(HttpClient client,
-            IdentityServiceOptions configured, string envelope, CancellationToken token)
+            IdentityAssertionOptions configured, string envelope, CancellationToken token)
         {
             Uri url = SecureEndpoint($"{configured.IDTokenHost}{configured.IDTokenEndpoint}");
             using HttpRequestMessage request = new(HttpMethod.Post, url);
@@ -103,7 +106,7 @@ namespace Niobium.Channel.Identity
             {
                 CryptographicOperations.ZeroMemory(bytes);
             }
-            ConfigureCredentialRequest(configured, request);
+            ConfigureCredentialRequest(configured.ConfigureBrowserCredentialRequest, request);
             using CancellationTokenSource deadline = StartCredentialDeadline(client, token);
             using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };

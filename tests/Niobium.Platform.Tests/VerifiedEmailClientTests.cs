@@ -35,6 +35,60 @@ namespace Niobium.Platform.Tests
         };
 
         [TestMethod]
+        public async Task Assertion_only_clients_use_immutable_registered_app_configuration_without_exchange_endpoints()
+        {
+            Guid secondApp = Guid.NewGuid();
+            IdentityAssertionOptions first = new(App, "https://identity.example.invalid", "/auth");
+            IdentityAssertionOptions second = new(secondApp, "https://other.example.invalid", "/assertion");
+            Assert.AreEqual(nameof(IdentityAssertionOptions), first.ToString());
+            using Handler handler = new(request =>
+            {
+                Assert.AreEqual(HttpMethod.Post, request.Method);
+                if (request.RequestUri!.Host == "identity.example.invalid")
+                {
+                    Assert.AreEqual($"/applications/{App:D}/email-challenges", request.RequestUri.AbsolutePath);
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+                    {
+                        Content = JsonContent.Create(new { challengeId = Challenge }),
+                    });
+                }
+                Assert.AreEqual("https://other.example.invalid/assertion", request.RequestUri.AbsoluteUri);
+                Assert.AreEqual($"{secondApp:D}|person:PIN:fixture", Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization!.Parameter!)));
+                HttpResponseMessage response = new(HttpStatusCode.OK);
+                response.Headers.TryAddWithoutValidation("Authorization", "Bearer synthetic-assertion");
+                return Task.FromResult(response);
+            });
+            using HttpClient http = new(handler);
+            var email = new VerifiedEmailChallengeClient(http, first);
+            var password = new PasswordIdentityAssertionClient(http, second);
+            Assert.AreEqual(Challenge, (await email.BeginAsync(Mail)).ChallengeId);
+            Assert.AreEqual("synthetic-assertion", (await password.AuthenticateAsync(new("person", "fixture"))).Token);
+        }
+
+        [TestMethod]
+        public void Default_identity_DI_resolves_both_typed_credential_clients_using_the_options_snapshot()
+        {
+            ServiceCollection services = new();
+            services.AddIdentity(options =>
+            {
+                IdentityServiceOptions configured = Config();
+                options.App = configured.App;
+                options.IDTokenHost = configured.IDTokenHost;
+                options.IDTokenEndpoint = configured.IDTokenEndpoint;
+                options.AccessTokenHost = configured.AccessTokenHost;
+                options.AccessTokenEndpoint = configured.AccessTokenEndpoint;
+                options.ResourceTokenHost = configured.ResourceTokenHost;
+                options.ResourceTokenEndpoint = configured.ResourceTokenEndpoint;
+            }, testMode: true);
+            using ServiceProvider provider = services.BuildServiceProvider();
+            Assert.IsInstanceOfType<VerifiedEmailChallengeClient>(provider.GetRequiredService<
+                IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>>());
+            Assert.IsInstanceOfType<PasswordIdentityAssertionClient>(provider.GetRequiredService<
+                IIdentityAssertionClient<PasswordIdentityCredential>>());
+        }
+
+        [TestMethod]
         public async Task Challenge_and_redemption_use_current_identity_contract_and_preserve_mail_spelling()
         {
             int calls = 0;
