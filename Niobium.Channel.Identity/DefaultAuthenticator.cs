@@ -81,7 +81,7 @@ namespace Niobium.Channel.Identity
                 AccessTokenResponse result = await identityService.RequestIDTokenAsync(scheme, identity, credential, cancellationToken);
                 if (result.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    return new LoginResult { IsSuccess = false, Error = result.Error };
+                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
                 }
 
                 if (result.StatusCode == HttpStatusCode.Forbidden && result.Challenge.HasValue)
@@ -90,6 +90,7 @@ namespace Niobium.Channel.Identity
                     {
                         IsSuccess = false,
                         Error = result.Error,
+                        StatusCode = result.StatusCode,
                         Challenge = result.Challenge.Value,
                         ChallengeSubject = result.ChallengeSubject
                     };
@@ -99,7 +100,7 @@ namespace Niobium.Channel.Identity
                 {
                     await InitializeIDTokenAsync(null, false);
                     await OnAuthenticationUpdated(false, cancellationToken);
-                    return new LoginResult { IsSuccess = false, Error = result.Error };
+                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
                 }
                 else
                 {
@@ -109,10 +110,14 @@ namespace Niobium.Channel.Identity
                         await LogoutAsync(cancellationToken);
                     rememberSession = remember;
                     await InitializeIDTokenAsync(result.Token, remember);
-                    await RefreshAccessTokenAsync(result.Token, remember, cancellationToken);
+                    AccessTokenResponse exchange = await RefreshAccessTokenAsync(result.Token, remember, cancellationToken);
                     bool success = await GetAuthenticateStatus(cancellationToken);
                     await OnAuthenticationUpdated(success, cancellationToken);
-                    return new LoginResult { IsSuccess = success };
+                    return new LoginResult
+                    {
+                        IsSuccess = success, Error = exchange.Token == null ? exchange.Error : null,
+                        StatusCode = success ? HttpStatusCode.OK : exchange.Token == null ? exchange.StatusCode : null
+                    };
                 }
             }
             catch (Exception)
@@ -137,7 +142,7 @@ namespace Niobium.Channel.Identity
                 if (result.Token == null)
                 {
                     await LogoutAsync(cancellationToken);
-                    return new LoginResult { IsSuccess = false, Error = result.Error };
+                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
                 }
 
                 // Always clear prior resource-token state before adopting a different login.
@@ -147,7 +152,7 @@ namespace Niobium.Channel.Identity
                 await InitializeAccessTokenAsync(result.Token, remember);
                 bool success = await GetAuthenticateStatus(cancellationToken);
                 await OnAuthenticationUpdated(success, cancellationToken);
-                return new LoginResult { IsSuccess = success };
+                return new LoginResult { IsSuccess = success, StatusCode = success ? HttpStatusCode.OK : null };
             }
             catch (Exception)
             {
@@ -358,7 +363,7 @@ namespace Niobium.Channel.Identity
             }
         }
 
-        protected virtual async Task RefreshAccessTokenAsync(string idToken, bool remember, CancellationToken cancellationToken)
+        protected virtual async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, bool remember, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(idToken, nameof(idToken));
             AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(idToken, cancellationToken);
@@ -377,6 +382,7 @@ namespace Niobium.Channel.Identity
                     throw new ApplicationException((int)result.StatusCode, "Failed to refresh access token.");
                 }
             }
+            return result;
         }
 
         protected virtual async Task OnAuthenticationUpdated(bool isAuthenticated, CancellationToken cancellationToken)

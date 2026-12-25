@@ -1,4 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Net.Http.Headers;
+using Niobium.Identity;
 using System.Text.Json;
 
 namespace Niobium.Channel.Identity
@@ -30,6 +35,41 @@ namespace Niobium.Channel.Identity
             }
         }
 
+
+        // POST assertion acquisition is shared across method-specific credential adapters.
+        // Do not retry or redirect an unsafe credential POST; retain its exact method grammar.
+        internal static async Task<AccessTokenResponse> RequestAssertionAsync(HttpClient client,
+            IdentityServiceOptions configured, string envelope, CancellationToken token)
+        {
+            Uri url = SecureEndpoint($"{configured.IDTokenHost}{configured.IDTokenEndpoint}");
+            using HttpRequestMessage request = new(HttpMethod.Post, url);
+            byte[] bytes = Encoding.UTF8.GetBytes(envelope);
+            try
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BasicLoginScheme,
+                    Convert.ToBase64String(bytes));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+            ConfigureCredentialRequest(configured, request);
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            AccessTokenResponse result = new() { StatusCode = response.StatusCode };
+            if (!response.IsSuccessStatusCode)
+                result.Error = await ReadFailureCodeAsync(response, token);
+            if (response.StatusCode == HttpStatusCode.OK
+                && response.Headers.TryGetValues(HeaderNames.Authorization, out IEnumerable<string>? values))
+            {
+                string[] headers = values.Take(2).ToArray();
+                if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
+                    && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
+                    && bearer.Parameter is { Length: > 0 and <= 8192 } assertion
+                    && assertion.All(c => Char.IsAscii(c) && !Char.IsWhiteSpace(c) && !Char.IsControl(c)))
+                    result.Token = assertion;
+            }
+            return result;
+        }
 
         internal static async Task<string?> ReadFailureCodeAsync(HttpResponseMessage response, CancellationToken token)
             => (await ReadFailureAsync(response, token)).Code;

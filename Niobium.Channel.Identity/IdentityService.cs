@@ -33,7 +33,7 @@ namespace Niobium.Channel.Identity
             using HttpRequestMessage request = new(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue(scheme, authValue);
 
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken.Value);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!TryGetToken(response, out string? token))
             {
@@ -65,15 +65,6 @@ namespace Niobium.Channel.Identity
             }
         }
 
-        /// <summary>Compatibility entry point. New email UI should inject the typed challenge client.</summary>
-        public Task<EmailChallengeResponse> RequestEmailChallengeAsync(string email, CancellationToken cancellationToken = default)
-            => new VerifiedEmailChallengeClient(httpClient, options).BeginAsync(email, cancellationToken);
-
-        /// <summary>Compatibility entry point. New email UI should inject the typed challenge client.</summary>
-        public Task<AccessTokenResponse> RequestVerifiedEmailTokenAsync(string email, Guid challengeId, string code,
-            CancellationToken cancellationToken = default)
-            => new VerifiedEmailChallengeClient(httpClient, options).RedeemAsync(new(email, challengeId, code), cancellationToken);
-
         public async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, CancellationToken? cancellationToken)
         {
             cancellationToken ??= CancellationToken.None;
@@ -93,7 +84,7 @@ namespace Niobium.Channel.Identity
             }
             ConfigureCredentialRequest(configured, request);
 
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken.Value);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken.Value);
             AccessTokenResponse result = new() { StatusCode = response.StatusCode };
             if (!response.IsSuccessStatusCode)
             {

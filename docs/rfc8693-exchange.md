@@ -110,7 +110,7 @@ Functions consumers must expose a POST route matching the configured endpoint an
 
 Channel's exchange method no longer reads a token from the `Authorization` response header. Its Identity authentication method and resource-token method remain separate protocols. Update server and client packages together; the owner-approved breaking cutover does not require two permanent dialects.
 
-For current standalone Identity verified-email login, use shared `IdentityService.RequestEmailChallengeAsync(email)` and `RequestVerifiedEmailTokenAsync(email, challengeId, code)`. The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. It accepts only a 200 plus exactly one bearer assertion. This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
+For standalone Identity verified-email login, inject IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> and call BeginAsync(email), then RedeemAsync(new(email, challengeId, code)). The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
 
 The shared client uses source-generated JSON metadata for challenge, exchange and resource-signature wire contracts, including in trimmed Blazor builds. The host UI keeps the challenge/application/mailbox in its pending transaction and obtains the assertion once. Injectable `IVerifiedIdentityAuthenticator.CompleteLoginAsync(assertion, remember)` exchanges that assertion using the same shared transport and establishes ordinary session state only on success; a returned `LoginResult.Error == "registration_required"` permits the UI to call its own protected registration domain API, then retry the same assertion without spending another email challenge. The pending assertion remains caller-owned in memory, not in browser storage or logs. Backend verification of the assertion and grants remains authoritative. Existing `IAuthenticator` login integrations remain source-compatible. In the Blazor WebAssembly client DI provider, the authentication state provider and update event handler alias the same per-browser instance, so sign-in/logout updates protected views without a forced browser reload. This browser singleton composition is not a multi-user server identity-state design. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover exact transport, rejected challenge/redemption, error/retry without duplicate challenge, and the remember choice across automatic renewal, resource-signature caching, reopening, and logout. A session is restored only when a saved Identity assertion exists; stray persisted grants from an older non-remembered session are cleared instead of restoring that session.
 
@@ -148,10 +148,11 @@ safe machine-readable failure from any authentication method. Challenge requests
 may also return an error; responses with no meaningful error code retain their
 status and challenge information. Only a bounded structured JSON error token is
 accepted; malformed bodies, duplicated properties, arbitrary free text and
-oversized results are status-only. The old OAuthError CLR property forwards to
-Error for existing consumers and is ignored by System.Text.Json. Code serializing
-that result contract must migrate any old property name; the OAuth protocol's JSON
-property remains `error`.
+oversized results are status-only. OAuthError is removed from the client models;
+update all callers and any local result serialization. The OAuth protocol's JSON
+property remains error. LoginResult.StatusCode supplies normalized status for the
+known session outcome, so UI logic can distinguish Unauthorized from registration
+or transient conditions. It is nullable for flows without a known status.
 
 The channel's `IdentityService` interprets HTTP 400 + `invalid_grant` as
 Unauthorized on its returned result (not an HTTP status change). The
@@ -201,8 +202,12 @@ challenge method to own its request and response types. The verified-email
 adapter owns the existing email challenge path, code validation and Basic
 redemption envelope; the method-neutral `IdentityService` owns assertion
 exchange and resource authorization, not method-specific credential logic.
-Existing email calls on IdentityService forward to the adapter during migration.
-New email UI should inject the typed challenge client and pass its assertion
+The previous email-only convenience methods on IdentityService are removed;
+email UI must inject the typed challenge client and pass its assertion
 to `IVerifiedIdentityAuthenticator.CompleteLoginAsync`. The common transport
 applies credential endpoint, redirect/cache and retry restrictions to both.
 No additional method is installed or implied merely by AuthenticationKind.
+
+Standalone Identity POST PIN login uses IIdentityAssertionClient<PasswordIdentityCredential>;
+it shares secure transport and bounded assertion parsing with verified email. The older GET
+RequestIDTokenAsync supports its existing legacy protocol and is not a substitute for PIN POST.

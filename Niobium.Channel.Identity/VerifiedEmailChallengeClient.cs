@@ -1,9 +1,7 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
-using Microsoft.Net.Http.Headers;
 using Niobium.Identity;
 using static Niobium.Channel.Identity.IdentityCredentialTransport;
 
@@ -31,14 +29,37 @@ namespace Niobium.Channel.Identity
                 Content = JsonContent.Create(new EmailChallengeRequest(email), IdentityClientJsonContext.Default.EmailChallengeRequest),
             };
             ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+            using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (response.StatusCode != HttpStatusCode.Accepted)
                 return new EmailChallengeResponse(response.StatusCode, null) { Error = await ReadFailureCodeAsync(response, cancellationToken) };
 
-            EmailChallengeBody? body = await response.Content.ReadFromJsonAsync(IdentityClientJsonContext.Default.EmailChallengeBody, cancellationToken);
-            if (body == null || body.ChallengeId == Guid.Empty)
+            return new EmailChallengeResponse(response.StatusCode, await ReadChallengeIdAsync(response, cancellationToken));
+        }
+
+        private static async Task<Guid> ReadChallengeIdAsync(HttpResponseMessage response, CancellationToken token)
+        {
+            if (!String.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Invalid email challenge response.");
-            return new EmailChallengeResponse(response.StatusCode, body.ChallengeId);
+            try
+            {
+                await response.Content.LoadIntoBufferAsync(1024, token);
+                using Stream stream = await response.Content.ReadAsStreamAsync(token);
+                using JsonDocument document = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    var fields = document.RootElement.EnumerateObject();
+                    if (fields.MoveNext() && fields.Current.NameEquals("challengeId")
+                        && fields.Current.Value.ValueKind == JsonValueKind.String
+                        && fields.Current.Value.TryGetGuid(out Guid challenge) && challenge != Guid.Empty
+                        && !fields.MoveNext())
+                        return challenge;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
+            {
+                throw new InvalidDataException("Invalid email challenge response.");
+            }
+            throw new InvalidDataException("Invalid email challenge response.");
         }
 
         /// <summary>Redeems one verified-email challenge using the existing Identity Basic assertion envelope.</summary>
@@ -52,26 +73,8 @@ namespace Niobium.Channel.Identity
             if (challengeId == Guid.Empty || code == null || code.Length != 8 || !code.All(Char.IsAsciiDigit))
                 throw new ArgumentException("A nonempty challenge and eight ASCII digits are required.");
 
-            Uri url = SecureEndpoint($"{configured.IDTokenHost}{configured.IDTokenEndpoint}");
-            using HttpRequestMessage request = new(HttpMethod.Post, url);
             string envelope = $"{configured.App:D}|{email}:EMAIL:{challengeId:N}:{code}";
-            request.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BasicLoginScheme,
-                Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)));
-            ConfigureCredentialRequest(configured, request);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
-            AccessTokenResponse result = new() { StatusCode = response.StatusCode };
-            if (!response.IsSuccessStatusCode)
-                result.Error = await ReadFailureCodeAsync(response, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.OK
-                && response.Headers.TryGetValues(HeaderNames.Authorization, out IEnumerable<string>? values))
-            {
-                string[] headers = values.ToArray();
-                if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
-                    && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
-                    && !String.IsNullOrWhiteSpace(bearer.Parameter))
-                    result.Token = bearer.Parameter;
-            }
-            return result;
+            return await RequestAssertionAsync(httpClient, configured, envelope, cancellationToken);
         }
 
         private static void ValidateEmailIdentity(Guid app, string email)

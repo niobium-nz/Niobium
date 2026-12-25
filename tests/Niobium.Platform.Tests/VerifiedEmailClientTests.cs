@@ -75,6 +75,53 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        [DataRow("duplicate")]
+        [DataRow("extra")]
+        [DataRow("empty")]
+        [DataRow("oversize")]
+        [DataRow("wrong-type")]
+        public async Task Successful_challenge_requires_a_bounded_exact_json_schema(string variant)
+        {
+            string valid = $"{{\"challengeId\":\"{Challenge:D}\"}}";
+            string body = variant switch
+            {
+                "duplicate" => $"{{\"challengeId\":\"{Challenge:D}\",\"challengeId\":\"{Challenge:D}\"}}",
+                "extra" => valid[..^1] + ",\"extra\":true}",
+                "empty" => $"{{\"challengeId\":\"{Guid.Empty:D}\"}}",
+                "oversize" => valid + new string(' ', 2048),
+                _ => valid,
+            };
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+            {
+                Content = new StringContent(body, Encoding.UTF8, variant == "wrong-type" ? "text/plain" : "application/json"),
+            }));
+            using HttpClient http = new(handler);
+            IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> method =
+                new VerifiedEmailChallengeClient(http, Options.Create(Config()));
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => method.BeginAsync(Mail));
+        }
+
+        [TestMethod]
+        public async Task Password_method_uses_existing_post_pin_wire_grammar_without_password_trimming()
+        {
+            using Handler handler = new(request =>
+            {
+                Assert.AreEqual(HttpMethod.Post, request.Method);
+                Assert.AreEqual("/auth", request.RequestUri!.AbsolutePath);
+                Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
+                Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
+                Assert.AreEqual($"{App:D}|person:PIN:  exact  ", Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization!.Parameter!)));
+                HttpResponseMessage response = new(HttpStatusCode.OK);
+                response.Headers.TryAddWithoutValidation("Authorization", "Bearer synthetic-assertion");
+                return Task.FromResult(response);
+            });
+            using HttpClient http = new(handler);
+            IIdentityAssertionClient<PasswordIdentityCredential> method = new PasswordIdentityAssertionClient(http, Options.Create(Config()));
+            Assert.AreEqual("synthetic-assertion", (await method.AuthenticateAsync(new(" person ", "  exact  "))).Token);
+        }
+
+        [TestMethod]
         [DataRow(HttpStatusCode.TooManyRequests)]
         [DataRow(HttpStatusCode.ServiceUnavailable)]
         [DataRow(HttpStatusCode.BadRequest)]
@@ -83,7 +130,7 @@ namespace Niobium.Platform.Tests
             using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(status) { Content = JsonContent.Create(new { challengeId = Challenge }) }));
             using HttpClient http = new(handler);
             IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
-            EmailChallengeResponse result = await service.RequestEmailChallengeAsync(Mail);
+            EmailChallengeResponse result = await new VerifiedEmailChallengeClient(http, Options.Create(Config())).BeginAsync(Mail);
             Assert.IsNull(result.ChallengeId);
             Assert.AreEqual(status, result.StatusCode);
         }
@@ -98,7 +145,7 @@ namespace Niobium.Platform.Tests
             using Handler handler = new(_ => throw new InvalidOperationException("No request expected."));
             using HttpClient http = new(handler);
             IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
-            _ = await Assert.ThrowsExactlyAsync<ArgumentException>(() => service.RequestVerifiedEmailTokenAsync(Mail, Challenge, code));
+            _ = await Assert.ThrowsExactlyAsync<ArgumentException>(() => new VerifiedEmailChallengeClient(http, Options.Create(Config())).RedeemAsync(new(Mail, Challenge, code)));
         }
 
         [TestMethod]
@@ -106,6 +153,7 @@ namespace Niobium.Platform.Tests
         [DataRow("duplicate")]
         [DataRow("wrong-scheme")]
         [DataRow("missing")]
+        [DataRow("oversize")]
         public async Task Ambiguous_or_failed_redemption_never_yields_an_assertion(string variant)
         {
             using Handler handler = new(_ =>
@@ -117,11 +165,13 @@ namespace Niobium.Platform.Tests
                     response.Headers.TryAddWithoutValidation("Authorization", "Basic not-an-assertion");
                 else if (variant == "non200")
                     response.Headers.TryAddWithoutValidation("Authorization", "Bearer not-success");
+                else if (variant == "oversize")
+                    response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + new string('a',8193));
                 return Task.FromResult(response);
             });
             using HttpClient http = new(handler);
             IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
-            AccessTokenResponse result = await service.RequestVerifiedEmailTokenAsync(Mail, Challenge, "00010203");
+            AccessTokenResponse result = await new VerifiedEmailChallengeClient(http, Options.Create(Config())).RedeemAsync(new(Mail, Challenge, "00010203"));
             Assert.IsNull(result.Token);
         }
 
@@ -144,7 +194,6 @@ namespace Niobium.Platform.Tests
             AccessTokenResponse result = await service.RefreshAccessTokenAsync("assertion", default);
             Assert.AreEqual(expected, result.StatusCode);
             Assert.AreEqual(error, result.Error);
-            Assert.AreEqual(result.Error, result.OAuthError);
             Assert.IsNull(result.Token);
         }
 
@@ -192,23 +241,25 @@ namespace Niobium.Platform.Tests
             }));
             using HttpClient http = new(handler);
             IdentityService service = new(http, Options.Create(Config()), NullLogger<IdentityService>.Instance);
-            var email = await service.RequestVerifiedEmailTokenAsync(Mail, Challenge, "00010203");
+            var email = await new VerifiedEmailChallengeClient(http, Options.Create(Config())).RedeemAsync(new(Mail, Challenge, "00010203"));
             var generic = await service.RequestIDTokenAsync("Other", "example", null, default);
             Assert.AreEqual("credential_rejected", email.Error);
             Assert.AreEqual("credential_rejected", generic.Error);
-            Assert.AreEqual("credential_rejected", (await service.RequestEmailChallengeAsync(Mail)).Error);
+            Assert.AreEqual("credential_rejected", (await new VerifiedEmailChallengeClient(http, Options.Create(Config())).BeginAsync(Mail)).Error);
             Assert.IsNull(email.Token);
             Assert.IsNull(generic.Token);
         }
 
         [TestMethod]
-        public void Compatibility_alias_does_not_emit_duplicate_json_property()
+        public void Generic_error_is_the_only_public_model_property()
         {
-            LoginResult result = new() { OAuthError = "registration_required" };
+            LoginResult result = new() { Error = "registration_required" };
             Assert.AreEqual("registration_required", result.Error);
             string json = System.Text.Json.JsonSerializer.Serialize(result);
             Assert.Contains("\"Error\":\"registration_required\"", json);
             Assert.IsFalse(json.Contains("OAuthError", StringComparison.Ordinal));
+            Assert.IsNull(typeof(LoginResult).GetProperty("OAuthError"));
+            Assert.IsNull(typeof(AccessTokenResponse).GetProperty("OAuthError"));
         }
 
         private sealed class OtherMethod(string assertion) : IIdentityChallengeClient<int, Guid, Guid>
@@ -249,6 +300,24 @@ namespace Niobium.Platform.Tests
             LoginResult result = await authenticator.CompleteLoginAsync(acquired.Token!, false);
             Assert.IsTrue(result.IsSuccess);
             Assert.AreEqual(access, authenticator.AccessToken?.EncodedToken);
+        }
+
+        [TestMethod]
+        public async Task Complete_login_reports_normalized_unauthorized_to_the_consumer()
+        {
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = JsonContent.Create(new TokenExchangeError { Error = "invalid_request", Reason = "invalid_subject_token" }),
+            }));
+            using HttpClient http = new(handler);
+            IOptions<IdentityServiceOptions> options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            BrowserCache storage = new();
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            LoginResult failed = await authenticator.CompleteLoginAsync(Token(Guid.NewGuid()), false);
+            Assert.IsFalse(failed.IsSuccess);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, failed.StatusCode);
+            Assert.AreEqual("invalid_request", failed.Error);
         }
 
         [TestMethod]

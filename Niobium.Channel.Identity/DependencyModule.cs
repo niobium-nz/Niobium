@@ -26,6 +26,9 @@ namespace Niobium.Channel.Identity
 
             ConfigureCredentialTransport(services.AddHttpClient<IdentityService>(), testMode);
             ConfigureCredentialTransport(services.AddHttpClient<VerifiedEmailChallengeClient>(), testMode);
+            ConfigureCredentialTransport(services.AddHttpClient<PasswordIdentityAssertionClient>(), testMode);
+            services.AddTransient<IIdentityAssertionClient<PasswordIdentityCredential>>(
+                provider => provider.GetRequiredService<PasswordIdentityAssertionClient>());
             services.AddTransient<IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>>(
                 provider => provider.GetRequiredService<VerifiedEmailChallengeClient>());
 
@@ -71,6 +74,7 @@ namespace Niobium.Channel.Identity
 
         private static void ConfigureCredentialTransport(IHttpClientBuilder client, bool testMode)
         {
+            client.RemoveAllLoggers();
             if (!OperatingSystem.IsBrowser())
                 client.ConfigureAutoRedirect(false);
             if (!testMode)
