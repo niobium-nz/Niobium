@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 namespace Niobium.Platform.Tests
@@ -97,7 +98,8 @@ namespace Niobium.Platform.Tests
             services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
             services.AddDaprQueuePublisher(Publisher, new Uri(sidecar.Urls.Single()).Port);
             await using ServiceProvider provider = services.BuildServiceProvider();
-            var client = provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>();
+            var client = provider.GetRequiredService<IMessagePublisher<DispatchPostCommand>>();
+            Assert.AreSame(client, provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>());
             if (status == 204)
             {
                 await client.PublishAsync(Example);
@@ -151,17 +153,20 @@ namespace Niobium.Platform.Tests
         }
 
         private sealed class Handler(Func<DispatchPostCommand, CancellationToken, Task> handle)
-            : IDaprQueueHandler<DispatchPostCommand>
+            : IMessageHandler<DispatchPostCommand>, IDaprQueueHandler<DispatchPostCommand>
         {
             public Task HandleAsync(DispatchPostCommand message, CancellationToken token) => handle(message, token);
         }
 
-        private static WebApplication Subscriber(Handler handler, bool remote = false)
+        private static WebApplication Subscriber(Handler handler, bool remote = false, bool useLegacy = false)
         {
             WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
-            builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>>(_ => handler);
+            if (useLegacy)
+                builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>>(_ => handler);
+            else
+                builder.Services.AddScoped<IMessageHandler<DispatchPostCommand>>(_ => handler);
             WebApplication app = builder.Build();
             if (remote)
             {
@@ -174,6 +179,21 @@ namespace Niobium.Platform.Tests
 
             app.MapDaprQueue(Receiver, "edge", Publisher.Component);
             return app;
+        }
+
+        [TestMethod]
+        public async Task LegacyHandlerRemainsUsableDuringAdoption()
+        {
+            int calls = 0;
+            await using WebApplication app = Subscriber(new Handler((_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.CompletedTask;
+            }), useLegacy: true);
+            await app.StartAsync();
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.Single()) };
+            Assert.AreEqual("""{"status":"SUCCESS"}""", await Decision(client, Envelope().ToJsonString()));
+            Assert.AreEqual(1, calls);
         }
 
         private static async Task<string> Decision(HttpClient client, string json)

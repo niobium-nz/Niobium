@@ -5,7 +5,7 @@ using Niobium.Identity;
 
 namespace Niobium.Messaging.ServiceBus
 {
-    internal sealed class ServiceBusQueueBroker<T>(AuthenticationBasedQueueFactory factory, Lazy<IAuthenticator> authenticator) : IMessagingBroker<T> where T : class, IDomainEvent
+    internal sealed class ServiceBusQueueBroker<T>(AuthenticationBasedQueueFactory factory, Lazy<IAuthenticator> authenticator) : IMessagingBroker<T>, IManualMessagingReceiver<T> where T : class, IDomainEvent
     {
         public const string MessageContentType = "application/json";
 
@@ -25,6 +25,29 @@ namespace Niobium.Messaging.ServiceBus
                     return type.Name.ToLowerInvariant();
                 }
             }
+        }
+
+        public async Task<MessageDelivery<T>?> ReceiveAsync(TimeSpan? maxWaitTime = null, CancellationToken cancellationToken = default)
+        {
+            ServiceBusReceiver receiver = await GetReceiverAsync(MessagingPermissions.ProcessMessages, cancellationToken);
+            ServiceBusReceivedMessage? message = await receiver.ReceiveMessageAsync(maxWaitTime, cancellationToken);
+            return message == null ? null : CreateDelivery(receiver, message);
+        }
+
+        internal static MessageDelivery<T> CreateDelivery(ServiceBusReceiver receiver, ServiceBusReceivedMessage message)
+        {
+            if (message.ContentType != MessageContentType)
+                throw new ApplicationException(InternalError.BadRequest);
+
+            // A detached entry deliberately has no disposal-based completion behavior.
+            MessagingEntry<T> entry = new()
+            {
+                ID = message.MessageId,
+                Timestamp = message.EnqueuedTime,
+                Body = message.Body.ToString(),
+                Type = message.ApplicationProperties.TryGetValue(HeaderNames.ContentType, out object? type) ? type?.ToString() : null,
+            };
+            return new MessageDelivery<T>(entry, token => receiver.CompleteMessageAsync(message, token));
         }
 
         public async Task<MessagingEntry<T>?> DequeueAsync(TimeSpan? maxWaitTime = default, CancellationToken cancellationToken = default)

@@ -107,8 +107,17 @@ namespace Niobium.Messaging.Dapr
                 }
 
                 token.ThrowIfCancellationRequested();
-                IDaprQueueHandler<T> handler = context.RequestServices.GetRequiredService<IDaprQueueHandler<T>>();
-                await handler.HandleAsync(message, token);
+                IMessageHandler<T>? handler = context.RequestServices.GetService<IMessageHandler<T>>();
+                if (handler != null)
+                {
+                    await handler.HandleAsync(message, token);
+                }
+                else
+                {
+                    // Compatibility path for previously registered Dapr handlers.
+                    IDaprQueueHandler<T> legacy = context.RequestServices.GetRequiredService<IDaprQueueHandler<T>>();
+                    await legacy.HandleAsync(message, token);
+                }
                 token.ThrowIfCancellationRequested();
                 return Results.Json(new { status = "SUCCESS" }, DaprJson.Options);
             }

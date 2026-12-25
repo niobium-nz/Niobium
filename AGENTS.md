@@ -7,6 +7,9 @@ representation; domains own business rules and transitions, flows coordinate,
 and framework adapters map/persist. Keep existing key/wire values compatible and
 follow the documented separate rollout for legacy public contract renames.
 
+Read [capability ownership and provider adapters](docs/capability-contracts.md)
+before adding or changing a consumer-facing capability or provider-specific DTO.
+
 Start with the [developer documentation](docs/README.md) for the reviewed framework
 and consumer baselines, architecture and implementation conventions. Read
 [security and tokens](docs/security-and-tokens.md), [resource access](docs/resource-access.md)
