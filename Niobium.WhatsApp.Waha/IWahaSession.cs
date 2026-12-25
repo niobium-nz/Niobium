@@ -27,6 +27,15 @@ namespace Niobium.WhatsApp.Waha
         Task SendImageAsync(string group, WahaImage image, string caption, CancellationToken token = default);
     }
 
+    // Optional metadata-only capability implemented by the existing Reader.
+    // A status without verified provider identity is not account evidence.
+    public sealed record WahaReaderSessionObservation(WahaSessionState State, bool AccountVerified);
+
+    public interface IWahaReaderSessionEvidence
+    {
+        Task<WahaReaderSessionObservation> ObserveAccountAsync(string expectedFingerprint, CancellationToken token = default);
+    }
+
     public interface IWahaReader : IWahaSession
     {
         WahaMessage? ReadMessage(ReadOnlyMemory<byte> json, string expectedGroup);
