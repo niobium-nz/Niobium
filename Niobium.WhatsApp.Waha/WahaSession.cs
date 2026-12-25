@@ -98,6 +98,15 @@ namespace Niobium.WhatsApp.Waha
             return result.Json();
         }
 
+        // Group-admin opt-in preserves the HTTP refusal status without retaining
+        // or logging provider error bodies. Existing session/sender behavior is unchanged.
+        protected async Task<(HttpStatusCode Status, JsonElement Data)> GroupJsonAsync(HttpMethod method,
+            string path, HttpContent? body, CancellationToken token)
+        {
+            Response result = await RequestAsync(method, path, body, "application/json", JsonLimit, token);
+            return result.Status == HttpStatusCode.OK ? (result.Status, result.Json()) : (result.Status, default);
+        }
+
         protected async Task<byte[]> DownloadAsync(string path, string expected, int limit, CancellationToken token)
         {
             Response result = await RequestAsync(HttpMethod.Get, path, null, expected, limit, token);
