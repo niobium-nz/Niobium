@@ -28,7 +28,15 @@ dependency baseline for the new line. Later releases use
 dependents. A dependent integration library can therefore receive a new version
 even when its own source did not change.
 
-Later releases keep unchanged dependencies at the published `.0` minimum.
+Later releases keep unchanged dependencies at the published `.0` minimum
+where that version exists. Packages introduced partway through a release line
+may not have a `.0` version. The workflow resolves only the referenced
+unchanged packable dependencies of selected packages from the public NuGet
+version index; if the baseline is absent it uses a real previously published
+stable version from the same release line (never a future workflow revision or
+pre-release). If no compatible version is published, the workflow fails before
+packaging the consumer. The new SNS and SendGrid package IDs follow this policy
+without adding a separate manual publishing step.
 Check each package for the latest available version. Root documentation changes
 alone select no packages. The `buildAllProjects` workflow input selects all
 projects. Pull request runs build and test without publishing packages.

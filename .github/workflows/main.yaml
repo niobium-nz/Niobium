@@ -52,7 +52,7 @@ jobs:
       shell: pwsh
       env:
         SELECTED_PROJECT_PATHS: ${{ steps.changed-packages.outputs.selected_project_paths }}
-      run: ./.github/scripts/New-ProjectVersionProps.ps1 -BaseVersion '${{ steps.changed-packages.outputs.base_version }}' -RunNumber '${{ steps.changed-packages.outputs.package_revision }}' -SelectedProjectPathsJson $env:SELECTED_PROJECT_PATHS
+      run: ./.github/scripts/New-ProjectVersionProps.ps1 -BaseVersion '${{ steps.changed-packages.outputs.base_version }}' -RunNumber '${{ steps.changed-packages.outputs.package_revision }}' -SelectedProjectPathsJson $env:SELECTED_PROJECT_PATHS -ResolvePublishedDependencyFloors
 
     - name: Restore Packages
       run: dotnet restore
