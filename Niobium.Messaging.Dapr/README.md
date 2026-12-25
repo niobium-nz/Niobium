@@ -7,6 +7,7 @@ Publish an object to a private Dapr queue and handle its CloudEvent in an ASP.NE
 Register the typed publisher in the sending host. Supply the local Dapr HTTP port from the host configuration. The default is 3500.
 
 ```csharp
+using Niobium.Messaging;
 using Niobium.Messaging.Dapr;
 
 var queue = new DaprQueue<DispatchPostCommand>("edge-bus");
@@ -19,10 +20,10 @@ Use the lowercase type name for normal routing. For example, `DispatchPostComman
 
 ## Receiver
 
-Register a scoped `IDaprQueueHandler<DispatchPostCommand>` before building the app. Map the subscription on the private receiver.
+Register a scoped `IMessageHandler<DispatchPostCommand>` before building the app. Map the subscription on the private receiver.
 
 ```csharp
-builder.Services.AddScoped<IDaprQueueHandler<DispatchPostCommand>, DispatchHandler>();
+builder.Services.AddScoped<IMessageHandler<DispatchPostCommand>, DispatchHandler>();
 var app = builder.Build();
 app.MapDaprQueue(new DaprQueue<DispatchPostCommand>("dispatcher-bus"),
     publisherAppId: "edge", publisherComponent: "edge-bus");

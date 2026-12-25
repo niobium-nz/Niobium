@@ -8,7 +8,7 @@ namespace Niobium.Platform.Tests
     [TestClass]
     public sealed class MessagingCapabilityTests
     {
-        private sealed class FixtureEvent : DomainEvent { }
+        public sealed class FixtureEvent : DomainEvent { }
 
         private sealed class Receiver : ServiceBusReceiver
         {

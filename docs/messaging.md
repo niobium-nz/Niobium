@@ -145,6 +145,28 @@ For legacy manual consumption, review how completion is invoked only after succe
 
 Functions-triggered consumers use the binding/runtime's settlement path, not this manually dequeued entry's disposal callback. Their behavior also differs: Invoicing throws on parse/validation failure; Notification's inspected notify consumer logs and returns for those failures. A normal return may permit completion under the binding's configuration. Specify whether invalid input should be dropped, dead-lettered or retried; logging alone is not a delivery policy. Do not log raw tokens, full private payloads or recipient data to make failures diagnosable.
 
+## Optional dead-letter inspection
+
+Use `IDeadLetterInspector` from Niobium.Messaging for a read-only, explicitly
+configured logical destination. The Service Bus host supplies the already
+authorized client, exact namespace, queue and logical destination alias at
+composition. Application code checks the requested logical destination against
+the inspector before inspection and never accepts a user-selected provider
+connection. An opaque continuation binds to the logical destination and native
+source; it is a scan position, not an access credential or signed authority.
+Persist it unchanged; an empty page returns the same continuation and ends the
+current bounded observation, not a permanent empty-queue assertion. Recreated
+queues require an intentional new scan. Body/ID/reason data are untrusted raw
+evidence, not authority. Oversized bodies are omitted and marked with original
+length; a caller must not parse them as empty messages. The Service Bus adapter
+limits the page to its existing 50 messages and 20-second deadline; other adapters
+must advertise their genuine inspection limits and semantics.
+
+The existing Service Bus-specific inspector remains usable for existing readers
+during staged migration. It keeps the separate raw evidence contract expected
+by those callers. The neutral inspection capability does not settle, abandon,
+delete or replay anything. Dapr does not currently register it.
+
 ## Domain events are not a transactional outbox
 
 [`EnableExternalEvent`](../Niobium.Messaging/DependencyModule.cs) registers an [EventMessagingBroker](../Niobium.Messaging/EventMessagingBroker.cs). It forwards eligible internally sourced events targeted externally. The domain's persistence and later event dispatch remain separate operations.

@@ -99,7 +99,7 @@ namespace Niobium.Platform.Tests
             services.AddDaprQueuePublisher(Publisher, new Uri(sidecar.Urls.Single()).Port);
             await using ServiceProvider provider = services.BuildServiceProvider();
             var client = provider.GetRequiredService<IMessagePublisher<DispatchPostCommand>>();
-            Assert.AreSame(client, provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>());
+            Assert.AreSame<object>(client, provider.GetRequiredService<IDaprQueuePublisher<DispatchPostCommand>>());
             if (status == 204)
             {
                 await client.PublishAsync(Example);

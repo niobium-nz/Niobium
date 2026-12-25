@@ -1,4 +1,5 @@
 using Azure.Messaging.ServiceBus;
+using Niobium.Messaging;
 using Niobium.Messaging.ServiceBus;
 
 namespace Niobium.Platform.Tests;
@@ -67,6 +68,44 @@ public sealed class ServiceBusDeadLetterInspectorTests
         Assert.AreEqual(64, rows[0].MessageIdSha256.Length);
         Assert.AreNotEqual(rows[0].MessageIdSha256, rows[1].MessageIdSha256);
         Assert.IsFalse(rows[0].ToString().Contains("fixture", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task NeutralInspectionResumesWithinExactLogicalDestination()
+    {
+        var client = new FixtureClient();
+        client.Receiver.Rows = [Message(21), Message(24, "other")];
+        IDeadLetterInspector inspector = new ServiceBusDeadLetterInspector(client, Host, Queue, "dispatch");
+        Assert.AreEqual("dispatch", inspector.Destination);
+        DeadLetterPage first = await inspector.PeekAsync(null, 5);
+        Assert.AreEqual(2, first.Messages.Count);
+        Assert.IsNotNull(first.Continuation);
+        Assert.AreNotEqual(first.Messages[0].EvidenceId, first.Messages[1].EvidenceId);
+        Assert.IsFalse(first.ToString().Contains("fixture", StringComparison.Ordinal));
+        client.Receiver.Rows = [];
+        DeadLetterPage second = await inspector.PeekAsync(first.Continuation, 5);
+        Assert.AreEqual(25L, client.Receiver.Cursor);
+        Assert.AreEqual(first.Continuation, second.Continuation);
+        Assert.AreEqual(0, second.Messages.Count);
+
+        IDeadLetterInspector other = new ServiceBusDeadLetterInspector(client, Host, Queue, "other");
+        int calls = client.Receiver.Peeks;
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => other.PeekAsync(first.Continuation, 5));
+        Assert.AreEqual(calls, client.Receiver.Peeks);
+    }
+
+    [TestMethod]
+    public async Task NeutralInspectionReportsOversizeWithoutReturningItsBody()
+    {
+        var client = new FixtureClient();
+        int size = ServiceBusDeadLetterInspector.MaximumBodyBytes + 1;
+        client.Receiver.Rows = [ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromBytes(new byte[size]), messageId: "oversize", sequenceNumber: 1, deliveryCount: 8)];
+        IDeadLetterInspector inspector = new ServiceBusDeadLetterInspector(client, Host, Queue);
+        var row = (await inspector.PeekAsync(null, 1)).Messages.Single();
+        Assert.IsTrue(row.BodyOmitted);
+        Assert.AreEqual(size, row.BodyLength);
+        Assert.IsTrue(row.Body.IsEmpty);
     }
 
     private sealed class NoNetworkCredential : Azure.Core.TokenCredential
