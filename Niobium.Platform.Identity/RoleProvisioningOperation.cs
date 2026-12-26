@@ -24,4 +24,6 @@ internal sealed class RoleProvisioningOperation : ITrackable
     public int ReceiptCode { get; set; }
     public string? ResultVersion { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
+    public Guid? ReconciledBy { get; set; }
+    public DateTimeOffset? ReconciledAt { get; set; }
 }

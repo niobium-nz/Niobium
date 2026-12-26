@@ -126,6 +126,39 @@ public sealed class EntitlementProvisioningTests
     }
 
     [TestMethod]
+    public async Task AnotherCurrentAdministratorCanRepairExactPendingReceiptWithoutChangingRole()
+    {
+        Fixture fixture = new();
+        fixture.Operations.FailNextUpdateBeforeWrite = true;
+        EntitlementProvisioningChange grant = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Uncertain, (await fixture.Service.ApplyAsync(grant)).Outcome);
+        Role committed = fixture.Roles.Single();
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        fixture.Source.Actor = null; // The original operator can no longer sign in.
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ReconcileAsync(target, grant.OperationId)).Outcome);
+
+        Guid replacement = Guid.NewGuid();
+        fixture.Source.Actor = new(app, replacement);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Conflict, (await fixture.Service.ApplyAsync(grant)).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied,
+            (await fixture.Service.ReconcileAsync(target with { Subject = Guid.NewGuid() }, grant.OperationId)).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ReconcileAsync(target, grant.OperationId)).Outcome);
+        Assert.AreEqual(EntitlementProvisioningAction.Reconcile, fixture.Policy.LastAction);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.AreEqual(committed.ETag, fixture.Roles.Single().ETag);
+        RoleProvisioningOperation receipt = fixture.Operations.Single();
+        Assert.AreEqual(admin, receipt.Actor);
+        Assert.AreEqual(replacement, receipt.ReconciledBy);
+        Assert.IsNotNull(receipt.ReconciledAt);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ReconcileAsync(target, grant.OperationId)).Outcome);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Revoke, committed.ETag))).Outcome);
+        Assert.IsFalse(fixture.Roles.Single().GetRoles().Contains(RoleName));
+        Assert.AreEqual(2, fixture.Roles.Writes);
+    }
+
+    [TestMethod]
     public async Task ConditionalCompetingOperationsNeverOverwriteSameVersion()
     {
         Fixture fixture = new();
@@ -299,9 +332,13 @@ public sealed class EntitlementProvisioningTests
         private int calls;
         public bool DenyAfterFirst { get; set; }
         public EntitlementProvisioningDecision Decision { get; set; } = EntitlementProvisioningDecision.Allowed;
+        public EntitlementProvisioningAction LastAction { get; private set; }
         public Task<EntitlementProvisioningDecision> AuthorizeAsync(EntitlementProvisioningActor actor,
             EntitlementProvisioningTarget target, EntitlementProvisioningAction action, CancellationToken cancellationToken)
-            => Task.FromResult(DenyAfterFirst && Interlocked.Increment(ref calls) > 1 ? EntitlementProvisioningDecision.Denied : Decision);
+        {
+            LastAction = action;
+            return Task.FromResult(DenyAfterFirst && Interlocked.Increment(ref calls) > 1 ? EntitlementProvisioningDecision.Denied : Decision);
+        }
     }
 
     private static Role CloneRole(Role row) => new()
@@ -316,6 +353,7 @@ public sealed class EntitlementProvisioningTests
         Created = row.Created, Timestamp = row.Timestamp, Actor = row.Actor, Subject = row.Subject,
         Role = row.Role, ActionCode = row.ActionCode, ExpectedVersion = row.ExpectedVersion,
         ReceiptCode = row.ReceiptCode, ResultVersion = row.ResultVersion, CompletedAt = row.CompletedAt,
+        ReconciledBy = row.ReconciledBy, ReconciledAt = row.ReconciledAt,
     };
 
     private sealed class FixtureRepository<T>(Func<T, T> clone, Func<T, (string, string)> key,

@@ -11,6 +11,7 @@ public enum EntitlementProvisioningAction
     Read = 0,
     Grant = 1,
     Revoke = 2,
+    Reconcile = 3,
 }
 
 public enum EntitlementProvisioningDecision
@@ -33,7 +34,8 @@ public enum EntitlementProvisioningOutcome
 
 /// <summary>
 /// The owning application verifies the actor's current administrative authority, the precise
-/// operation and role, and the existing target's active membership. No default allow policy.
+/// operation and role, and the existing target's active membership for new changes. Readback-only
+/// reconciliation is separately authorized for an existing historical target. No default allow policy.
 /// </summary>
 public interface IEntitlementProvisioningPolicy
 {
@@ -61,4 +63,11 @@ public interface IEntitlementProvisioningService
 {
     Task<EntitlementProvisioningResult> ReadAsync(EntitlementProvisioningTarget target, CancellationToken cancellationToken = default);
     Task<EntitlementProvisioningResult> ApplyAsync(EntitlementProvisioningChange change, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// A currently authorized operator may repair only the pending durable receipt of
+    /// an exact previously committed change. It never assigns or removes membership.
+    /// </summary>
+    Task<EntitlementProvisioningResult> ReconcileAsync(EntitlementProvisioningTarget target, Guid operationId,
+        CancellationToken cancellationToken = default);
 }

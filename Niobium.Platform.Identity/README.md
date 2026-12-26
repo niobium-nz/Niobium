@@ -69,7 +69,12 @@ RoleProvisioningOperation table durably records actor, target, intent and final
 receipt. The service uses create-only intents, conditional Role create/update
 and conditional receipts; no force replacement or deletion. The Role row's
 last operation marker is checked against the completed ledger before a later
-change. A lost response, conflicting operation or incomplete receipt is held
+change. If the original actor loses authority, a different currently authorized
+operator may call the separately policy-checked ReconcileAsync for the exact
+existing target/role/operation. It can only conditionally finalize the durable
+receipt after explicit matching Role marker and membership evidence; it never
+writes Role. The original actor and separately recorded reconciler/timestamp
+remain auditable. Missing or conflicting evidence remains held. A lost response, conflicting operation or incomplete receipt is held
 or reconciled only by exact readback; do not blindly retry or overwrite.
 Historical receipt replay does not imply current membership. The service does
 not make already-issued application tokens expire instantly; a fresh token

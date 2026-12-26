@@ -154,6 +154,47 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
         }
     }
 
+    public async Task<EntitlementProvisioningResult> ReconcileAsync(EntitlementProvisioningTarget target, Guid operationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (operationId == Guid.Empty)
+            return new(EntitlementProvisioningOutcome.Denied);
+        var access = await AuthorizeAsync(target, EntitlementProvisioningAction.Reconcile, cancellationToken);
+        if (access.Actor == null || access.Actor.Subject == target.Subject)
+            return new(access.Actor == null ? access.Outcome : EntitlementProvisioningOutcome.Denied);
+        Guid reconciler = access.Actor.Subject;
+        try
+        {
+            RoleProvisioningOperation? pending = await ReadOperationAsync(target.Application, operationId, cancellationToken);
+            if (pending == null || pending.Subject != target.Subject || !String.Equals(pending.Role, target.Role, StringComparison.Ordinal))
+                return new(EntitlementProvisioningOutcome.Denied);
+            if (pending.ReceiptCode != Pending)
+                return Receipt(pending);
+
+            Role? current = await ReadRoleAsync(target, cancellationToken);
+            bool desired = pending.ActionCode == (int)EntitlementProvisioningAction.Grant;
+            if (current?.LastProvisioningOperation != operationId || HasRole(current, target.Role) != desired)
+                return new(EntitlementProvisioningOutcome.Uncertain, operationId);
+
+            // The new operator's current role/subject policy is checked separately; the
+            // recorded original actor is never replaced. No Role-store write is performed.
+            access = await AuthorizeAsync(target, EntitlementProvisioningAction.Reconcile, cancellationToken);
+            if (access.Actor?.Subject != reconciler)
+                return new(EntitlementProvisioningOutcome.Uncertain, operationId);
+            return await CompleteAsync(pending, Applied, current.ETag, cancellationToken, reconciler);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // A receipt-only reconciliation may have committed. It is safe to request the
+            // same exact reconciliation later; never infer failure or overwrite membership.
+            return new(EntitlementProvisioningOutcome.Uncertain, operationId);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            return new(EntitlementProvisioningOutcome.Uncertain, operationId);
+        }
+    }
+
     private async Task<(EntitlementProvisioningActor? Actor, EntitlementProvisioningOutcome Outcome)> AuthorizeAsync(
         EntitlementProvisioningTarget target, EntitlementProvisioningAction action, CancellationToken cancellationToken)
     {
@@ -206,7 +247,12 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
     }
 
     private static bool ValidReceipt(RoleProvisioningOperation operation)
-        => operation.ReceiptCode switch
+    {
+        bool repair = operation.ReconciledBy.HasValue || operation.ReconciledAt.HasValue;
+        if (repair && (operation.ReceiptCode != Applied || !operation.ReconciledBy.HasValue || !operation.ReconciledAt.HasValue
+            || operation.ReconciledBy == Guid.Empty || operation.ReconciledBy == operation.Subject))
+            return false;
+        return operation.ReceiptCode switch
         {
             Pending => !operation.CompletedAt.HasValue && operation.ResultVersion == null,
             Applied => operation.CompletedAt.HasValue && !String.IsNullOrEmpty(operation.ResultVersion) && operation.ResultVersion != "*",
@@ -214,13 +260,19 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             Conflict => operation.CompletedAt.HasValue && operation.ResultVersion == null,
             _ => false,
         };
+    }
 
     private async Task<EntitlementProvisioningResult> CompleteAsync(RoleProvisioningOperation operation, int code,
-        string? version, CancellationToken cancellationToken)
+        string? version, CancellationToken cancellationToken, Guid? reconciler = null)
     {
         operation.ReceiptCode = code;
         operation.ResultVersion = version;
         operation.CompletedAt = clock.GetUtcNow();
+        if (reconciler.HasValue)
+        {
+            operation.ReconciledBy = reconciler;
+            operation.ReconciledAt = operation.CompletedAt;
+        }
         try
         {
             _ = await operations.UpdateAsync([operation], preconditionCheck: true, mergeIfExists: true, cancellationToken: cancellationToken);
