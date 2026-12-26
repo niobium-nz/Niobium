@@ -17,21 +17,28 @@ public static class EntitlementProvisioningRegistration
     /// private Role and RoleProvisioningOperation repositories and a protected server surface.
     /// No API routes, privileges or automatic grants are installed.
     /// </summary>
-    public static IServiceCollection AddEntitlementProvisioning(this IServiceCollection services, IEnumerable<string> managedRoles)
+    public static IServiceCollection AddEntitlementProvisioning(this IServiceCollection services, IEnumerable<string> managedRoles,
+        IEnumerable<string>? actorAuthorityRoles = null)
     {
         ArgumentNullException.ThrowIfNull(managedRoles);
         string[] roles = [.. managedRoles];
+        string[] authorityRoles = [.. actorAuthorityRoles ?? []];
         if (roles.Length == 0 || roles.Any(role => !EntitlementProvisioningRoleSet.IsCanonical(role))
             || roles.Distinct(StringComparer.Ordinal).Count() != roles.Length)
             throw new ArgumentException("An explicit, unique, canonical managed role allowlist is required.", nameof(managedRoles));
+        if (authorityRoles.Any(role => !EntitlementProvisioningRoleSet.IsCanonical(role))
+            || authorityRoles.Distinct(StringComparer.Ordinal).Count() != authorityRoles.Length
+            || authorityRoles.Intersect(roles, StringComparer.Ordinal).Any())
+            throw new ArgumentException("Actor authority roles must be canonical and disjoint from managed target roles.", nameof(actorAuthorityRoles));
         if (!services.TryBeginModuleRegistration<Registration>())
             throw new InvalidOperationException("The entitlement provisioning authority is already configured.");
-        services.AddSingleton(sp => new EntitlementProvisioningRoleSet(roles, sp.GetRequiredService<IOptions<IdentityServiceOptions>>()));
+        services.AddSingleton(sp => new EntitlementProvisioningRoleSet(roles, sp.GetRequiredService<IOptions<IdentityServiceOptions>>(), authorityRoles));
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpContextAccessor();
         services.AddDomain<RoleMembershipDomain, Role>();
         services.AddDomain<RoleProvisioningIntentDomain, RoleProvisioningOperation>();
         services.AddTransient<IEntitlementProvisioningActorSource, HttpEntitlementProvisioningActorSource>();
+        services.AddTransient<ICurrentActorStoredRoleMembership, CurrentActorStoredRoleMembership>();
         services.AddTransient<IEntitlementProvisioningService, EntitlementProvisioningService>();
         return services;
     }
@@ -40,14 +47,18 @@ public static class EntitlementProvisioningRegistration
 internal sealed class EntitlementProvisioningRoleSet
 {
     private readonly FrozenSet<string> allowed;
+    private readonly FrozenSet<string> authorityRoles;
     private readonly IOptions<IdentityServiceOptions> identity;
 
-    internal EntitlementProvisioningRoleSet(IEnumerable<string> roles, IOptions<IdentityServiceOptions> identity)
+    internal EntitlementProvisioningRoleSet(IEnumerable<string> roles, IOptions<IdentityServiceOptions> identity,
+        IEnumerable<string>? actorAuthorityRoles = null)
     {
         allowed = roles.ToFrozenSet(StringComparer.Ordinal);
+        authorityRoles = (actorAuthorityRoles ?? []).ToFrozenSet(StringComparer.Ordinal);
         this.identity = identity;
         string? defaultRole = identity.Value.DefaultRole?.Trim();
-        if (String.IsNullOrWhiteSpace(defaultRole) || allowed.Any(role => IsDefault(role, defaultRole)))
+        if (String.IsNullOrWhiteSpace(defaultRole) || allowed.Concat(authorityRoles).Any(role => IsDefault(role, defaultRole))
+            || allowed.Overlaps(authorityRoles))
             throw new InvalidOperationException("The unconditional default role cannot be managed by provisioning.");
     }
 
@@ -57,6 +68,13 @@ internal sealed class EntitlementProvisioningRoleSet
         // Recheck mutable host configuration instead of reporting a successful revoke of
         // the role the existing token issuer always adds independently of the Role table.
         return IsCanonical(role) && allowed.Contains(role) && !String.IsNullOrWhiteSpace(defaultRole)
+            && !IsDefault(role, defaultRole);
+    }
+
+    internal bool AllowsActorAuthority(string role)
+    {
+        string? defaultRole = identity.Value.DefaultRole?.Trim();
+        return IsCanonical(role) && authorityRoles.Contains(role) && !String.IsNullOrWhiteSpace(defaultRole)
             && !IsDefault(role, defaultRole);
     }
 

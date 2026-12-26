@@ -87,6 +87,18 @@ Historical receipt replay does not imply current membership. The service does
 not make already-issued application tokens expire instantly; a fresh token
 reflects current authoritative membership, with existing token lifetime policy.
 
+If the owning policy bases its administrative authority on a stored role, pass
+a separate explicit actor-authority role allowlist as the second argument to
+`AddEntitlementProvisioning`. These roles must not overlap the managed target
+roles or the unconditional default role. The policy can inject
+`ICurrentActorStoredRoleMembership` and check the expected signed actor's exact
+configured role using a fresh Role-membership-domain read. A stale role claim
+in an already issued token is not evidence of current stored authority. This
+read-only capability neither enumerates other subjects nor defines or grants
+administrator roles. The product still validates active actor and target
+membership and the exact service/group policy; initial authority assignment
+requires the separately authorized existing administrative process.
+
 The host must provision the private RoleProvisioningOperation table and
 least-privilege access through its reviewed environment process, use authoritative
 uncached repositories, protect the private audit records and ensure this is the

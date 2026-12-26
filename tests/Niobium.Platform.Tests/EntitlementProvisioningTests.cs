@@ -18,6 +18,7 @@ public sealed class EntitlementProvisioningTests
 {
     private const string RoleName = "FIXTURE.OPERATIONS.READ";
     private const string OtherRole = "FIXTURE.NORMAL";
+    private const string AdminRole = "FIXTURE.OPERATIONS.ADMIN";
     private static readonly Guid app = Guid.Parse("a9ec33e5-296a-4d35-a372-7b43ab9b9300");
     private static readonly Guid admin = Guid.Parse("a322a822-88de-44ee-9f41-76315fc6aa19");
     private static readonly Guid subject = Guid.Parse("a5271685-a465-4e3f-a93b-788873e3c387");
@@ -323,8 +324,10 @@ public sealed class EntitlementProvisioningTests
         services.AddSingleton<IRepository<RoleProvisioningOperation>>(fixture.Operations);
         services.AddSingleton(new Lazy<IRepository<Role>>(() => fixture.Roles));
         services.AddSingleton(new Lazy<IRepository<RoleProvisioningOperation>>(() => fixture.Operations));
-        services.AddEntitlementProvisioning([RoleName]);
+        services.AddEntitlementProvisioning([RoleName], [AdminRole]);
         using ServiceProvider provider = services.BuildServiceProvider();
+        ICurrentActorStoredRoleMembership currentActor = provider.GetRequiredService<ICurrentActorStoredRoleMembership>();
+        Assert.AreEqual(CurrentActorStoredRoleOutcome.Denied, await currentActor.CheckAsync(new(app, admin), AdminRole));
         IEntitlementProvisioningService service = provider.GetRequiredService<IEntitlementProvisioningService>();
         var membership = provider.GetRequiredService<IDomainRepository<RoleMembershipDomain, Role>>();
         Assert.AreNotSame(await membership.GetAsync(app.ToString("D"), subject.ToString("D"), forceLoad: true),
@@ -334,6 +337,44 @@ public sealed class EntitlementProvisioningTests
             EntitlementProvisioningAction.Grant, null))).Outcome);
         Assert.AreEqual(0, fixture.Roles.Writes);
         Assert.AreEqual(0, fixture.Operations.Writes);
+    }
+
+    [TestMethod]
+    public async Task OwningPolicyCanVerifyOnlyExactCurrentActorsExplicitStoredAdminRole()
+    {
+        Fixture fixture = new();
+        EntitlementProvisioningActor expected = new(app, admin);
+        fixture.Roles.Seed(new Role { Tenant = app, User = admin, Roles = AdminRole });
+        Assert.AreEqual(CurrentActorStoredRoleOutcome.Member, await fixture.Membership.CheckAsync(expected, AdminRole));
+        Assert.AreEqual(CurrentActorStoredRoleOutcome.Denied, await fixture.Membership.CheckAsync(new(app, subject), AdminRole));
+        Assert.AreEqual(CurrentActorStoredRoleOutcome.Denied, await fixture.Membership.CheckAsync(expected, RoleName));
+
+        fixture.Policy.Membership = fixture.Membership;
+        EntitlementProvisioningResult accepted = await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Grant, null));
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, accepted.Outcome);
+
+        // Synthetic revocation of the administrator's distinct role outside the managed
+        // target set. The same authenticated actor no longer passes the fresh policy read.
+        Role row = (await fixture.Roles.RetrieveAsync(app.ToString("D"), admin.ToString("D")))!;
+        row.RemoveRole(AdminRole);
+        _ = await fixture.Roles.UpdateAsync([row], preconditionCheck: true);
+        Assert.AreEqual(CurrentActorStoredRoleOutcome.NotMember, await fixture.Membership.CheckAsync(expected, AdminRole));
+        int writes = fixture.Roles.Writes;
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Revoke, accepted.Version))).Outcome);
+        Assert.AreEqual(writes, fixture.Roles.Writes);
+    }
+
+    [TestMethod]
+    public void AuthorityRolesMustBeSeparateFromManagedAndDefaultRoles()
+    {
+        ServiceCollection services = new();
+        Assert.ThrowsExactly<ArgumentException>(() => services.AddEntitlementProvisioning([RoleName], [RoleName]));
+        services.AddSingleton<IOptions<IdentityServiceOptions>>(Options.Create(new IdentityServiceOptions { DefaultRole = AdminRole }));
+        services.AddEntitlementProvisioning([RoleName], [AdminRole]);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.ThrowsExactly<InvalidOperationException>(() => provider.GetRequiredService<EntitlementProvisioningRoleSet>());
     }
 
     [TestMethod]
@@ -355,6 +396,7 @@ public sealed class EntitlementProvisioningTests
         public FixtureRepository<RoleProvisioningOperation> Operations { get; } = new(CloneOperation,
             row => (row.Application.ToString("D"), row.OperationId.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
         public EntitlementProvisioningService Service { get; }
+        public CurrentActorStoredRoleMembership Membership { get; }
         public Fixture(IOptions<IdentityServiceOptions>? identity = null)
         {
             Lazy<IRepository<Role>> roleRepo = new(() => Roles);
@@ -362,8 +404,10 @@ public sealed class EntitlementProvisioningTests
             GenericDomainRepository<RoleMembershipDomain, Role> roles = new(() => new RoleMembershipDomain(roleRepo, []), roleRepo);
             GenericDomainRepository<RoleProvisioningIntentDomain, RoleProvisioningOperation> operations =
                 new(() => new RoleProvisioningIntentDomain(operationRepo, [], TimeProvider.System), operationRepo);
-            Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName],
-                identity ?? Options.Create(new IdentityServiceOptions())), roles, operations);
+            EntitlementProvisioningRoleSet configured = new([RoleName],
+                identity ?? Options.Create(new IdentityServiceOptions()), [AdminRole]);
+            Membership = new(Source, configured, roles);
+            Service = new(Source, Policy, configured, roles, operations);
         }
     }
 
@@ -386,12 +430,19 @@ public sealed class EntitlementProvisioningTests
         private int calls;
         public bool DenyAfterFirst { get; set; }
         public EntitlementProvisioningDecision Decision { get; set; } = EntitlementProvisioningDecision.Allowed;
+        public ICurrentActorStoredRoleMembership? Membership { get; set; }
         public EntitlementProvisioningAction LastAction { get; private set; }
-        public Task<EntitlementProvisioningDecision> AuthorizeAsync(EntitlementProvisioningActor actor,
+        public async Task<EntitlementProvisioningDecision> AuthorizeAsync(EntitlementProvisioningActor actor,
             EntitlementProvisioningTarget target, EntitlementProvisioningAction action, CancellationToken cancellationToken)
         {
             LastAction = action;
-            return Task.FromResult(DenyAfterFirst && Interlocked.Increment(ref calls) > 1 ? EntitlementProvisioningDecision.Denied : Decision);
+            if (Membership != null)
+            {
+                CurrentActorStoredRoleOutcome membership = await Membership.CheckAsync(actor, AdminRole, cancellationToken);
+                if (membership != CurrentActorStoredRoleOutcome.Member)
+                    return membership == CurrentActorStoredRoleOutcome.Unavailable ? EntitlementProvisioningDecision.Unavailable : EntitlementProvisioningDecision.Denied;
+            }
+            return DenyAfterFirst && Interlocked.Increment(ref calls) > 1 ? EntitlementProvisioningDecision.Denied : Decision;
         }
     }
 

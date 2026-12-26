@@ -43,6 +43,26 @@ public interface IEntitlementProvisioningPolicy
         EntitlementProvisioningTarget target, EntitlementProvisioningAction action, CancellationToken cancellationToken);
 }
 
+/// <summary>Fresh explicit stored-role membership of the exact current authenticated actor.</summary>
+public enum CurrentActorStoredRoleOutcome
+{
+    Denied,
+    NotMember,
+    Member,
+    Unavailable,
+}
+
+/// <summary>
+/// Owning policies can verify a configured administrative stored role without raw Role-table
+/// access or trusting an older token's role claims. This cannot enumerate roles, query other
+/// subjects, assign membership or mint tokens.
+/// </summary>
+public interface ICurrentActorStoredRoleMembership
+{
+    Task<CurrentActorStoredRoleOutcome> CheckAsync(EntitlementProvisioningActor expectedActor, string role,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed record EntitlementProvisioningChange(Guid OperationId, EntitlementProvisioningTarget Target,
     EntitlementProvisioningAction Action, string? ExpectedVersion);
 
