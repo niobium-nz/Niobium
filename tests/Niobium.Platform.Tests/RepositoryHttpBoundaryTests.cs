@@ -172,6 +172,33 @@ public sealed class RepositoryHttpBoundaryTests
     }
 
     [TestMethod]
+    [DataRow("io")]
+    [DataRow("invalid-operation")]
+    [DataRow("not-supported")]
+    [DataRow("cancelled")]
+    public async Task FailedErrorResponseWritePreservesRepositoryEvidenceWithoutRetry(string outputFailure)
+    {
+        CaptureLogger logger = new();
+        ErrorHandlingMiddleware middleware = new(logger);
+        using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+        DefaultHttpContext context = CreateContext(services);
+        using RejectingResponseBody body = new(outputFailure);
+        context.Response.Body = body;
+        RepositoryFailureException propagated = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() =>
+            middleware.InvokeAsync(context, _ => Task.FromException(
+                Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted))));
+        Assert.AreEqual(RepositoryFailureKind.Unavailable, propagated.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, propagated.WriteOutcome);
+        Assert.IsNull(propagated.InnerException);
+        Assert.IsFalse(propagated.Message.Contains(PrivateDetail, StringComparison.Ordinal));
+        Assert.AreEqual(1, body.WriteCalls);
+        Assert.AreEqual(0L, body.Length);
+        Assert.AreEqual(1, logger.Entries.Count);
+        Assert.IsNull(logger.Entries[0].Exception);
+        Assert.IsFalse(logger.Entries[0].Message.Contains(PrivateDetail, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task ExistingDomainTranslatedErrorKeepsItsStatusAndContract()
     {
         using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
@@ -314,6 +341,29 @@ public sealed class RepositoryHttpBoundaryTests
         Assert.AreEqual("The service is temporarily unavailable.", payload.GetProperty("message").GetString());
         Assert.IsFalse(payload.GetRawText().Contains(PrivateDetail, StringComparison.Ordinal));
         Assert.IsFalse(payload.GetRawText().Contains("PossiblyCommitted", StringComparison.Ordinal));
+    }
+
+    private sealed class RejectingResponseBody(string outputFailure) : MemoryStream
+    {
+        public int WriteCalls { get; private set; }
+
+        private Exception Refuse()
+        {
+            WriteCalls++;
+            return outputFailure switch
+            {
+                "io" => new IOException(PrivateDetail),
+                "invalid-operation" => new InvalidOperationException(PrivateDetail),
+                "not-supported" => new NotSupportedException(PrivateDetail),
+                "cancelled" => new OperationCanceledException(PrivateDetail),
+                _ => throw new ArgumentOutOfRangeException(nameof(outputFailure)),
+            };
+        }
+
+        public override void Write(byte[] buffer, int offset, int count) => throw Refuse();
+        public override void Write(ReadOnlySpan<byte> buffer) => throw Refuse();
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => Task.FromException(Refuse());
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromException(Refuse());
     }
 
     private sealed class FixtureTrailersFeature : IHttpResponseTrailersFeature

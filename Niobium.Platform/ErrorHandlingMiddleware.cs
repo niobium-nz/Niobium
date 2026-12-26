@@ -60,15 +60,19 @@ namespace Niobium.Platform
                 {
                     if (!response.TryPrepare(failure.Kind, failure.WriteOutcome))
                         throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
-                    await context.Response.WriteAsJsonAsync(new GenericErrorPayload
+                    // Use the same fixed JSON options directly. The ASP.NET convenience
+                    // writer may suppress cancellation on its default-token path.
+                    await JsonSerializer.SerializeAsync(context.Response.BodyWriter, new GenericErrorPayload
                     {
                         Code = StatusCodes.Status503ServiceUnavailable,
                         Message = "The service is temporarily unavailable.",
-                    }, serializationOptions, responseContentType, context.RequestAborted);
+                    }, serializationOptions, context.RequestAborted);
                 }
-                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                catch (Exception outputFailure) when (IsResponseFailure(outputFailure))
                 {
-                    // Cancellation can arrive while writing the fixed error response.
+                    // A sink can fail after preparation, or cancellation can arrive during
+                    // serialization/flush. Never try a second response or lose write evidence.
+                    response.CancelPreparation();
                     throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
                 }
             }
@@ -93,6 +97,9 @@ namespace Niobium.Platform
                 logger.LogError(ex, $"Error handling request: {ex.Message} {ex.InternalMessage}", payload);
             }
         }
+
+        private static bool IsResponseFailure(Exception ex) =>
+            ex is IOException or InvalidOperationException or NotSupportedException or OperationCanceledException;
 
         private sealed class RepositoryErrorResponse
         {
@@ -148,7 +155,7 @@ namespace Niobium.Platform
                     Prepared = true;
                     return true;
                 }
-                catch (Exception ex) when (IsResetFailure(ex))
+                catch (Exception ex) when (IsResponseFailure(ex))
                 {
                     // A response that cannot actually be cleared must not receive appended JSON.
                     Prepared = false;
@@ -158,14 +165,14 @@ namespace Niobium.Platform
 
             private static bool IsEmpty(PipeWriter writer) => writer.CanGetUnflushedBytes && writer.UnflushedBytes == 0;
 
-            private static bool IsResetFailure(Exception ex) => ex is IOException or InvalidOperationException or NotSupportedException;
+            public void CancelPreparation() => Prepared = false;
 
             public void SanitizeAtStart()
             {
                 if (!Prepared)
                     return;
                 try { SetFixedHeaders(); }
-                catch (Exception ex) when (IsResetFailure(ex))
+                catch (Exception ex) when (IsResponseFailure(ex))
                 {
                     // Late callback state could not safely be normalized. Preserve the
                     // typed outcome and prevent host logs from receiving native details.
