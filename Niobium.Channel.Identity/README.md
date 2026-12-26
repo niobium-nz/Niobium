@@ -53,6 +53,21 @@ credential-safe `HttpClient` and an immutable
 access-token or resource-token endpoints. Resolve the origin from trusted
 registration, with no redirect, credential logging or unsafe POST retry.
 
+### Shared authenticated Platform API transport
+
+The named Platform API HttpClient uses the standard resilience pipeline but
+disables automatic retries for unsafe HTTP methods (POST, PATCH, PUT, DELETE
+and CONNECT). An unconfirmed response to a mutation is not a permission to
+repeat it; the application must reconcile the result using its own durable
+identity or verified readback before explicitly retrying. This policy also
+applies to unsafe-method reads and nominally idempotent writes: a consumer
+which needs an explicit replay policy must own and verify its operation
+semantics, rather than enabling generic automatic retries.
+
+Safe-method retries, ordinary timeouts and circuit breaking retain the
+standard bounded resilience behavior. Identity credential transports,
+authentication headers and per-container option registration are unchanged.
+
 ### 4. Integration with Other Niobium Packages
 Niobium.Channel.Identity is designed to work seamlessly with:
 - `Niobium.Channel.Identity.Blazor` for Blazor UI integration
