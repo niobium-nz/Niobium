@@ -48,4 +48,9 @@ internal sealed class RoleProvisioningOperation : ITrackable
     public DateTimeOffset? CompletedAt { get; set; }
     public Guid? ReconciledBy { get; set; }
     public DateTimeOffset? ReconciledAt { get; set; }
+
+    // Guid's canonical D representation is the existing EntityKey mapper format.
+    // Consumers request the model's identity; they must not encode its keys themselves.
+    internal static string BuildPartitionKey(Guid application) => application.ToString("D");
+    internal static string BuildRowKey(Guid operationId) => operationId.ToString("D");
 }

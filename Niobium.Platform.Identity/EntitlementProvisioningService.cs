@@ -169,7 +169,8 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             forceLoad: true, cancellationToken: cancellationToken);
 
     private Task<RoleProvisioningIntentDomain> IntentDomainAsync(Guid application, Guid id, CancellationToken cancellationToken)
-        => operations.GetAsync(application.ToString("D"), id.ToString("D"), forceLoad: true, cancellationToken: cancellationToken);
+        => operations.GetAsync(RoleProvisioningOperation.BuildPartitionKey(application),
+            RoleProvisioningOperation.BuildRowKey(id), forceLoad: true, cancellationToken: cancellationToken);
 
     private static EntitlementProvisioningResult Uncertain(Guid operationId) => new(EntitlementProvisioningOutcome.Uncertain, operationId);
 }

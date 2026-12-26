@@ -25,6 +25,19 @@ public sealed class EntitlementProvisioningTests
     private static readonly EntitlementProvisioningTarget target = new(app, subject, RoleName);
 
     [TestMethod]
+    public void ProvisioningOperationOwnsCompatibleCanonicalStorageKeys()
+    {
+        Guid id = Guid.Parse("E86DB12A-A718-463F-A90C-0984CD28F6B0");
+        RoleProvisioningOperation row = new() { Application = app, OperationId = id };
+        string partition = RoleProvisioningOperation.BuildPartitionKey(app);
+        string key = RoleProvisioningOperation.BuildRowKey(id);
+        Assert.AreEqual("a9ec33e5-296a-4d35-a372-7b43ab9b9300", partition);
+        Assert.AreEqual("e86db12a-a718-463f-a90c-0984cd28f6b0", key);
+        Assert.AreEqual(partition, EntityMappingHelper.GetField<string>(row, EntityKeyKind.PartitionKey));
+        Assert.AreEqual(key, EntityMappingHelper.GetField<string>(row, EntityKeyKind.RowKey));
+    }
+
+    [TestMethod]
     public async Task GrantRevokeAndExactReplayPreserveOtherRolesAndAudit()
     {
         Fixture fixture = new();
@@ -394,7 +407,7 @@ public sealed class EntitlementProvisioningTests
         public FixtureRepository<Role> Roles { get; } = new(CloneRole,
             row => (row.Tenant.ToString("D"), row.User.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
         public FixtureRepository<RoleProvisioningOperation> Operations { get; } = new(CloneOperation,
-            row => (row.Application.ToString("D"), row.OperationId.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
+            row => (RoleProvisioningOperation.BuildPartitionKey(row.Application), RoleProvisioningOperation.BuildRowKey(row.OperationId)), row => row.ETag, (row, etag) => row.ETag = etag);
         public EntitlementProvisioningService Service { get; }
         public CurrentActorStoredRoleMembership Membership { get; }
         public Fixture(IOptions<IdentityServiceOptions>? identity = null)

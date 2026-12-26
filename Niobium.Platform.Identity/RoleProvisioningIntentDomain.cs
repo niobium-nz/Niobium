@@ -131,7 +131,8 @@ internal sealed class RoleProvisioningIntentDomain(Lazy<IRepository<RoleProvisio
     private async Task<RoleProvisioningOperation?> ReadFreshAsync(Guid application, Guid id, CancellationToken cancellationToken)
     {
         CheckInitialized();
-        if (application == Guid.Empty || id == Guid.Empty || PartitionKey != application.ToString("D") || RowKey != id.ToString("D")
+        if (application == Guid.Empty || id == Guid.Empty || PartitionKey != RoleProvisioningOperation.BuildPartitionKey(application)
+            || RowKey != RoleProvisioningOperation.BuildRowKey(id)
             || Repository is MemoryCachedRepository<RoleProvisioningOperation>)
             throw new InvalidOperationException("The provisioning intent domain requires an exact authoritative noncached key.");
         RoleProvisioningOperation? operation = await Repository.RetrieveAsync(PartitionKey, RowKey, cancellationToken: cancellationToken);
