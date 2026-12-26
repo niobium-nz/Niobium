@@ -33,8 +33,7 @@ namespace Niobium.Platform
                 context.Response.OnStarting(static state =>
                 {
                     var error = (RepositoryErrorResponse)state;
-                    if (error.Prepared)
-                        error.SetFixedHeaders();
+                    error.SanitizeAtStart();
                     return Task.CompletedTask;
                 }, response);
             }
@@ -59,7 +58,7 @@ namespace Niobium.Platform
 
                 try
                 {
-                    if (!response.TryPrepare())
+                    if (!response.TryPrepare(failure.Kind, failure.WriteOutcome))
                         throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
                     await context.Response.WriteAsJsonAsync(new GenericErrorPayload
                     {
@@ -113,10 +112,14 @@ namespace Niobium.Platform
                     .ToArray();
             }
 
-            public bool Prepared { get; private set; }
+            private bool Prepared { get; set; }
+            private RepositoryFailureKind failureKind;
+            private RepositoryWriteOutcome writeOutcome;
 
-            public bool TryPrepare()
+            public bool TryPrepare(RepositoryFailureKind kind, RepositoryWriteOutcome outcome)
             {
+                failureKind = kind;
+                writeOutcome = outcome;
                 HttpResponse response = context.Response;
                 Stream currentBody = response.Body;
                 // Standard non-seekable server responses have no committed body while
@@ -141,11 +144,11 @@ namespace Niobium.Platform
                     response.Clear();
                     if (currentBody.CanSeek)
                         currentBody.Position = 0;
-                    Prepared = true;
                     SetFixedHeaders();
+                    Prepared = true;
                     return true;
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException)
+                catch (Exception ex) when (IsResetFailure(ex))
                 {
                     // A response that cannot actually be cleared must not receive appended JSON.
                     Prepared = false;
@@ -155,9 +158,30 @@ namespace Niobium.Platform
 
             private static bool IsEmpty(PipeWriter writer) => writer.CanGetUnflushedBytes && writer.UnflushedBytes == 0;
 
-            public void SetFixedHeaders()
+            private static bool IsResetFailure(Exception ex) => ex is IOException or InvalidOperationException or NotSupportedException;
+
+            public void SanitizeAtStart()
+            {
+                if (!Prepared)
+                    return;
+                try { SetFixedHeaders(); }
+                catch (Exception ex) when (IsResetFailure(ex))
+                {
+                    // Late callback state could not safely be normalized. Preserve the
+                    // typed outcome and prevent host logs from receiving native details.
+                    Prepared = false;
+                    throw new RepositoryFailureException(failureKind, writeOutcome);
+                }
+            }
+
+            private void SetFixedHeaders()
             {
                 HttpResponse response = context.Response;
+                // Trailers are a separate feature, not the ordinary header collection.
+                // No trailers are part of this error contract. An unsupported/empty
+                // feature is fine, but a populated read-only feature must fail closed.
+                if (context.Features.Get<IHttpResponseTrailersFeature>()?.Trailers is { Count: > 0 } trailers)
+                    trailers.Clear();
                 response.Headers.Clear();
                 foreach ((string name, StringValues value) in initialPolicy)
                     response.Headers[name] = value;

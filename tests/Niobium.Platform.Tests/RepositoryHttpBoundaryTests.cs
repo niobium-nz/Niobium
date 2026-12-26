@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +36,8 @@ public sealed class RepositoryHttpBoundaryTests
         ErrorHandlingMiddleware middleware = new(logger);
         using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
         DefaultHttpContext context = CreateContext(services);
+        FixtureTrailersFeature trailers = new();
+        context.Features.Set<IHttpResponseTrailersFeature>(trailers);
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Access-Control-Allow-Origin"] = "https://outer.example.invalid";
         await middleware.InvokeAsync(context, async ctx =>
@@ -48,6 +51,8 @@ public sealed class RepositoryHttpBoundaryTests
             ctx.Response.Headers["Set-Cookie"] = "synthetic=" + PrivateDetail;
             ctx.Response.Headers["Content-Encoding"] = "gzip";
             ctx.Response.Headers["X-Entity-Id"] = PrivateDetail;
+            ctx.Response.DeclareTrailer("X-Stale-Receipt");
+            ctx.Response.AppendTrailer("X-Stale-Receipt", PrivateDetail);
             ctx.Response.Headers["X-Content-Type-Options"] = PrivateDetail;
             await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(PrivateDetail));
             throw Failure(kind, outcome);
@@ -56,8 +61,9 @@ public sealed class RepositoryHttpBoundaryTests
         await AssertUnavailable(context);
         Assert.IsFalse(context.Response.Headers.ContainsKey("Retry-After"));
         Assert.IsFalse(context.Response.Headers.ContainsKey("WWW-Authenticate"));
-        foreach (string stale in new[] { "Location", "ETag", "Set-Cookie", "Content-Encoding", "X-Entity-Id" })
+        foreach (string stale in new[] { "Location", "ETag", "Set-Cookie", "Content-Encoding", "X-Entity-Id", "Trailer" })
             Assert.IsFalse(context.Response.Headers.ContainsKey(stale), stale);
+        Assert.AreEqual(0, trailers.Trailers.Count);
         Assert.AreEqual("nosniff", context.Response.Headers["X-Content-Type-Options"].ToString());
         Assert.AreEqual("https://outer.example.invalid", context.Response.Headers["Access-Control-Allow-Origin"].ToString());
         Assert.AreEqual(1, logger.Entries.Count);
@@ -147,6 +153,25 @@ public sealed class RepositoryHttpBoundaryTests
     }
 
     [TestMethod]
+    public async Task PopulatedReadOnlyTrailersRefuseAnUnsafeReplacement()
+    {
+        CaptureLogger logger = new();
+        ErrorHandlingMiddleware middleware = new(logger);
+        using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+        DefaultHttpContext context = CreateContext(services);
+        HeaderDictionary headers = new() { ["X-Stale-Receipt"] = PrivateDetail };
+        headers.IsReadOnly = true;
+        context.Features.Set<IHttpResponseTrailersFeature>(new FixtureTrailersFeature { Trailers = headers });
+        RepositoryFailureException propagated = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() =>
+            middleware.InvokeAsync(context, _ => Task.FromException(Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted))));
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, propagated.WriteOutcome);
+        Assert.IsNull(propagated.InnerException);
+        Assert.AreEqual(0L, context.Response.Body.Length);
+        Assert.AreEqual(1, logger.Entries.Count);
+        Assert.IsNull(logger.Entries[0].Exception);
+    }
+
+    [TestMethod]
     public async Task ExistingDomainTranslatedErrorKeepsItsStatusAndContract()
     {
         using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
@@ -162,10 +187,13 @@ public sealed class RepositoryHttpBoundaryTests
     }
 
     [TestMethod]
-    public async Task ActualWebApplicationUsesSharedMiddlewareForRepositoryFailure()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ActualWebApplicationUsesSharedMiddlewareForRepositoryFailure(bool http2)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
+            listen => listen.Protocols = http2 ? HttpProtocols.Http2 : HttpProtocols.Http1));
         // Prevent the synthetic loopback host from using any externally configured exporter.
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -188,12 +216,23 @@ public sealed class RepositoryHttpBoundaryTests
         app.MapGet("/fixture-failure", (HttpContext ctx) =>
         {
             ctx.Response.Headers["Location"] = "/private/" + PrivateDetail;
+            if (http2)
+            {
+                Assert.IsTrue(ctx.Response.SupportsTrailers());
+                ctx.Response.DeclareTrailer("X-Stale-Receipt");
+                ctx.Response.AppendTrailer("X-Stale-Receipt", PrivateDetail);
+            }
             ctx.Response.OnStarting(() =>
             {
                 ctx.Response.StatusCode = 201;
                 ctx.Response.Headers["Location"] = "/late/" + PrivateDetail;
                 ctx.Response.Headers["Set-Cookie"] = "synthetic=" + PrivateDetail;
                 ctx.Response.Headers["X-Content-Type-Options"] = PrivateDetail;
+                if (http2)
+                {
+                    ctx.Response.DeclareTrailer("X-Late-Receipt");
+                    ctx.Response.AppendTrailer("X-Late-Receipt", PrivateDetail);
+                }
                 return Task.CompletedTask;
             });
             return Task.FromException(Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable));
@@ -202,7 +241,11 @@ public sealed class RepositoryHttpBoundaryTests
         try
         {
             using HttpClient client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
-            { BaseAddress = new Uri(app.Urls.Single()) };
+            {
+                BaseAddress = new Uri(app.Urls.Single()),
+                DefaultRequestVersion = http2 ? HttpVersion.Version20 : HttpVersion.Version11,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
             using HttpResponseMessage response = await client.GetAsync("/fixture-failure");
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
@@ -211,6 +254,10 @@ public sealed class RepositoryHttpBoundaryTests
             Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
             Assert.AreEqual("DENY", response.Headers.GetValues("X-Frame-Options").Single());
             string body = await response.Content.ReadAsStringAsync();
+            Assert.AreEqual(http2 ? HttpVersion.Version20 : HttpVersion.Version11, response.Version);
+            Assert.IsFalse(response.TrailingHeaders.Contains("X-Stale-Receipt"));
+            Assert.IsFalse(response.TrailingHeaders.Contains("X-Late-Receipt"));
+            Assert.IsFalse(response.Headers.Contains("Trailer"));
             Assert.IsFalse(body.Contains(PrivateDetail, StringComparison.Ordinal));
             using JsonDocument payload = JsonDocument.Parse(body);
             Assert.AreEqual(503, payload.RootElement.GetProperty("code").GetInt32());
@@ -267,6 +314,11 @@ public sealed class RepositoryHttpBoundaryTests
         Assert.AreEqual("The service is temporarily unavailable.", payload.GetProperty("message").GetString());
         Assert.IsFalse(payload.GetRawText().Contains(PrivateDetail, StringComparison.Ordinal));
         Assert.IsFalse(payload.GetRawText().Contains("PossiblyCommitted", StringComparison.Ordinal));
+    }
+
+    private sealed class FixtureTrailersFeature : IHttpResponseTrailersFeature
+    {
+        public IHeaderDictionary Trailers { get; set; } = new HeaderDictionary();
     }
 
     private sealed class NonSeekableBuffer : MemoryStream
