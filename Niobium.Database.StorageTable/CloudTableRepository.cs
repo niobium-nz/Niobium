@@ -15,6 +15,10 @@ namespace Niobium.Database.StorageTable
         private static readonly List<string> minimumSelects = [nameof(ITableEntity.PartitionKey), nameof(ITableEntity.RowKey)];
         private static readonly EntityBag<T> emptyResult = new(emptyList, null);
         private readonly ILogger logger = logger;
+        // Actual client provenance, not just a factory configuration flag. A derived repository
+        // may override GetTableAsync and substitute a client with unknown replay behavior.
+        private readonly ConditionalWeakTable<TableClient, SingleAttemptClient> singleAttemptClients = new();
+        private sealed class SingleAttemptClient { }
 
         public string? TableName { get; set; }
 
@@ -278,6 +282,7 @@ namespace Niobium.Database.StorageTable
         {
             public bool Submitted { get; set; }
             public bool PreviousWriteConfirmed { get; set; }
+            public bool SingleAttemptProven { get; set; }
         }
 
         private async Task<TResult> RunWriteAsync<TResult>(Func<WriteProgress?, Task<TResult>> action)
@@ -292,7 +297,7 @@ namespace Niobium.Database.StorageTable
             catch (Exception e)
             {
                 throw StorageTableFailure.Write(e, state.PreviousWriteConfirmed, state.Submitted,
-                    clientFactory.GuaranteesSingleAttemptWrites);
+                    state.SingleAttemptProven);
             }
         }
 
@@ -307,6 +312,7 @@ namespace Niobium.Database.StorageTable
                 return await ExecuteBatchWithRetryAsync(permission, entities, singleOperation, batchOperation,
                     errorSuppressed, cancellationToken);
 
+            state.SingleAttemptProven = singleAttemptClients.TryGetValue(table, out _);
             List<TEntity> values = [.. entities];
             // A multi-entity atomic transaction with a missing member is not a successful
             // idempotent delete. For the explicit success-if-missing policy use individual
@@ -327,7 +333,7 @@ namespace Niobium.Database.StorageTable
                         if (response.Headers.ETag.HasValue)
                             entity.ETag = response.Headers.ETag.Value;
                     }
-                    catch (RequestFailedException error) when (clientFactory.GuaranteesSingleAttemptWrites
+                    catch (RequestFailedException error) when (state.SingleAttemptProven
                         && errorSuppressed?.Contains(HttpStatusCode.NotFound) == true
                         && error.Status == 404 && error.ErrorCode is "ResourceNotFound" or "EntityNotFound")
                     {
@@ -497,7 +503,10 @@ namespace Niobium.Database.StorageTable
             }
 
             TableServiceClient serviceClient = await clientFactory.CreateClientAsync([permission], TableName, partition: partition, cancellationToken: cancellationToken);
-            return serviceClient.GetTableClient(TableName);
+            TableClient table = serviceClient.GetTableClient(TableName);
+            if (clientFactory.ReportSemanticFailures && clientFactory.GuaranteesSingleAttemptWrites && permission != DatabasePermissions.Query)
+                singleAttemptClients.GetValue(table, static _ => new SingleAttemptClient());
+            return table;
         }
 
         private static List<EntityDictionary> ToTableEntities(IEnumerable<T> entities, bool preconditionCheck)

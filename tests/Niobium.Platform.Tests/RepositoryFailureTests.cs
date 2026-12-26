@@ -48,6 +48,40 @@ public sealed class RepositoryFailureTests
     }
 
     [TestMethod]
+    public async Task DerivedRepositorySubstitutionDoesNotInheritFactoryCertainty()
+    {
+        using HttpClient http = new(new FixtureHandler((_, _) => Task.FromResult(Error(HttpStatusCode.Conflict, "EntityAlreadyExists"))));
+        TableServiceClient service = CreateClient(http);
+        CloudTableRepository<Row> derived = new SubstitutedRepository(new FixtureFactory(service, true, true), service.GetTableClient("Row"));
+        RepositoryFailureException conflict = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(
+            () => derived.CreateAsync([new Row { Partition = "p", Key = "k" }]));
+        Assert.AreEqual(RepositoryFailureKind.AlreadyExists, conflict.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, conflict.WriteOutcome);
+    }
+
+    [TestMethod]
+    public async Task BeforeSubmissionCancellationAndUnknownReplayDeleteAreNotConfused()
+    {
+        int requests = 0;
+        using HttpClient http = new(new FixtureHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(Error(HttpStatusCode.NotFound, "ResourceNotFound"));
+        }));
+        CloudTableRepository<Row> repository = new(new FixtureFactory(CreateClient(http), true, false), NullLogger<CloudTableRepository<Row>>.Instance);
+        Row row = new() { Partition = "p", Key = "k", Version = "old" };
+        RepositoryFailureException cancelled = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(
+            () => repository.CreateAsync([row], cancellationToken: new CancellationToken(true)));
+        Assert.AreEqual(RepositoryFailureKind.Cancelled, cancelled.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, cancelled.WriteOutcome);
+        Assert.AreEqual(0, requests);
+        RepositoryFailureException missing = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => repository.DeleteAsync([row]));
+        Assert.AreEqual(RepositoryFailureKind.Missing, missing.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, missing.WriteOutcome);
+        Assert.AreEqual(1, requests);
+    }
+
+    [TestMethod]
     public async Task LostResponseAndCancellationAfterSubmissionNeverProveNoWrite()
     {
         Row row = new() { Partition = "p", Key = "k" };
@@ -102,6 +136,33 @@ public sealed class RepositoryFailureTests
     }
 
     [TestMethod]
+    public async Task ActualSdkAtomicBatchRejectionAndIncompleteSuccessAreDistinct()
+    {
+        using HttpClient http = new(new FixtureHandler((request, _) =>
+        {
+            Assert.IsTrue(request.RequestUri!.AbsolutePath.EndsWith("$batch", StringComparison.Ordinal));
+            return Task.FromResult(BatchResponse(409, "EntityAlreadyExists"));
+        }));
+        CloudTableRepository<Row> repository = new(new FixtureFactory(CreateClient(http), true, true), NullLogger<CloudTableRepository<Row>>.Instance);
+        Row[] rows = [new() { Partition = "p", Key = "k1" }, new() { Partition = "p", Key = "k2" }];
+        RepositoryFailureException rejection = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => repository.CreateAsync(rows));
+        Assert.AreEqual(RepositoryFailureKind.AlreadyExists, rejection.Kind, rejection.InnerException?.ToString());
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, rejection.WriteOutcome);
+
+        using HttpClient stale = new(new FixtureHandler((_, _) => Task.FromResult(BatchResponse(412, "UpdateConditionNotSatisfied"))));
+        repository = new(new FixtureFactory(CreateClient(stale), true, true), NullLogger<CloudTableRepository<Row>>.Instance);
+        rows[0].Version = rows[1].Version = "old";
+        RepositoryFailureException version = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => repository.UpdateAsync(rows));
+        Assert.AreEqual(RepositoryFailureKind.StaleVersion, version.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, version.WriteOutcome);
+
+        using HttpClient incomplete = new(new FixtureHandler((_, _) => Task.FromResult(BatchResponse(204, null))));
+        repository = new(new FixtureFactory(CreateClient(incomplete), true, true), NullLogger<CloudTableRepository<Row>>.Instance);
+        RepositoryFailureException uncertain = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => repository.CreateAsync(rows));
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, uncertain.WriteOutcome);
+    }
+
+    [TestMethod]
     public void UncertainAggregateCannotProveDefinitiveRejection()
     {
         Exception nested = new AggregateException(new RequestFailedException(409, "fixture", "EntityAlreadyExists", null));
@@ -131,6 +192,21 @@ public sealed class RepositoryFailureTests
         return new TableServiceClient(new Uri("https://fixture.table.core.windows.net"), new AzureSasCredential("sv=2022-11-02&sig=fixture"), options);
     }
 
+    private static HttpResponseMessage BatchResponse(int status, string? code)
+    {
+        string reason = status switch { 409 => "Conflict", 412 => "Precondition Failed", _ => "No Content" };
+        string body = code == null ? "" : $$$$"""{"odata.error":{"code":"{{{{code}}}}","message":{"lang":"en-US","value":"synthetic transaction rejection"}}}""";
+        string receipt =
+            "--batchresponse_fixture\r\nContent-Type: multipart/mixed; boundary=changesetresponse_fixture\r\n\r\n"
+            + "--changesetresponse_fixture\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 0\r\n\r\n"
+            + $"HTTP/1.1 {status} {reason}\r\n"
+            + (code == null ? "ETag: \"fixture\"\r\n" : $"Content-Type: application/json\r\nx-ms-error-code: {code}\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n")
+            + "\r\n" + body + "\r\n--changesetresponse_fixture--\r\n--batchresponse_fixture--\r\n";
+        HttpResponseMessage response = new(HttpStatusCode.Accepted) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(receipt)) };
+        response.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("multipart/mixed; boundary=batchresponse_fixture");
+        return response;
+    }
+
     private static HttpResponseMessage Error(HttpStatusCode status, string code)
     {
         HttpResponseMessage response = new(status)
@@ -158,6 +234,13 @@ public sealed class RepositoryFailureTests
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(client);
         }
+    }
+
+    private sealed class SubstitutedRepository(IAzureTableClientFactory factory, TableClient substitute)
+        : CloudTableRepository<Row>(factory, NullLogger<CloudTableRepository<Row>>.Instance)
+    {
+        protected override Task<TableClient> GetTableAsync(DatabasePermissions permission, string? partition = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(substitute);
     }
 
     private sealed class BatchService(TableClient client) : TableServiceClient
