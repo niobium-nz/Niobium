@@ -8,13 +8,27 @@ using System.Text;
 
 namespace Niobium.Profile
 {
-    public abstract class GenericProfileService<T>(
-        IHttpClientFactory httpClientFactory,
-        IOptions<ProfileOptions> options,
-        ILogger<GenericProfileService<T>> logger)
-        : IProfileService<T>, IAuthoritativeProfileService<T> where T : class, IProfile
+    public abstract class GenericProfileService<T> : IProfileService<T>, IAuthoritativeProfileService<T> where T : class, IProfile
     {
+        private readonly IHttpClientFactory httpClientFactory;
+        private readonly IOptions<ProfileOptions> options;
+        private readonly ILogger<GenericProfileService<T>> logger;
+        private readonly AuthoritativeProfileTransport? authoritativeTransport;
         private T? profile;
+
+        // Preserve the existing constructor for legacy subclasses and compiled consumers.
+        protected GenericProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+            ILogger<GenericProfileService<T>> logger) : this(httpClientFactory, options, logger, null)
+        { }
+
+        protected GenericProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+            ILogger<GenericProfileService<T>> logger, AuthoritativeProfileTransport? authoritativeTransport)
+        {
+            this.httpClientFactory = httpClientFactory;
+            this.options = options;
+            this.logger = logger;
+            this.authoritativeTransport = authoritativeTransport;
+        }
 
         public virtual string ProfileEndpoint => options.Value.ProfileServiceEndpoint;
 
@@ -83,14 +97,21 @@ namespace Niobium.Profile
         {
             if (tenant == Guid.Empty || user == Guid.Empty)
                 return new(ProfileOutcome.Rejected);
+            if (authoritativeTransport == null)
+                return new(ProfileOutcome.Unavailable);
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
             try
             {
                 string endpoint = ProfileEndpoint;
-                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, cancellationToken);
+                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, deadline);
                 if (client == null)
                     return new(ProfileOutcome.AccessDenied);
                 using HttpRequestMessage request = Request(HttpMethod.Get, endpoint, tenant, user);
-                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                if (result.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound
+                    && (result.Headers.CacheControl?.NoStore != true || result.Headers.Age is { } age && age > TimeSpan.Zero))
+                    return new(ProfileOutcome.Unavailable);
                 if (result.StatusCode == HttpStatusCode.NotFound)
                 {
                     bool marked = result.Headers.TryGetValues("Niobium-Profile", out var markers)
@@ -99,7 +120,7 @@ namespace Niobium.Profile
                 }
                 if (result.StatusCode != HttpStatusCode.OK)
                     return new(ReadFailure(result.StatusCode));
-                byte[]? body = await ReadBoundedJsonAsync(result.Content, cancellationToken);
+                byte[]? body = await ReadBoundedJsonAsync(result.Content, deadline.Token);
                 if (body == null)
                     return new(ProfileOutcome.InvalidResponse);
                 using JsonDocument document = JsonDocument.Parse(body);
@@ -131,11 +152,15 @@ namespace Niobium.Profile
             if (tenant == Guid.Empty || user == Guid.Empty || registration == null
                 || registration is IProfile profile && (profile.PartitionKey != tenant || profile.RowKey != user))
                 return ProfileOutcome.Rejected;
+            if (authoritativeTransport == null)
+                return ProfileOutcome.Unavailable;
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
             bool submitted = false;
             try
             {
                 string endpoint = ProfileEndpoint;
-                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, cancellationToken);
+                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, deadline);
                 if (client == null)
                     return ProfileOutcome.AccessDenied;
                 byte[] body = JsonSerializer.SerializeToUtf8Bytes(registration, authoritativeJson);
@@ -150,9 +175,9 @@ namespace Niobium.Profile
                 request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
                 request.Content = new ByteArrayContent(body);
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                cancellationToken.ThrowIfCancellationRequested();
+                deadline.Token.ThrowIfCancellationRequested();
                 submitted = true;
-                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
                 return result.StatusCode switch
                 {
                     HttpStatusCode.Created => ProfileOutcome.Created,
@@ -178,9 +203,11 @@ namespace Niobium.Profile
             }
         }
 
-        private async Task<HttpClient?> GetAuthoritativeClientAsync(string endpoint, CancellationToken cancellationToken)
+        private async Task<HttpClient?> GetAuthoritativeClientAsync(string endpoint, CancellationTokenSource deadline)
         {
-            HttpClient client = httpClientFactory.CreateClient(Constants.AuthoritativeHttpClientName);
+            HttpClient client = authoritativeTransport!.CreateClient();
+            deadline.CancelAfter(client.Timeout);
+            CancellationToken cancellationToken = deadline.Token;
             try
             {
                 // The named client is authority-bound before selecting credentials; an endpoint
@@ -197,6 +224,7 @@ namespace Niobium.Profile
                     client.Dispose();
                     return null;
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (client.BaseAddress != configured)
                     throw new InvalidOperationException("The configured Profile authority changed.");
                 return client;
@@ -217,7 +245,7 @@ namespace Niobium.Profile
         private static HttpRequestMessage Request(HttpMethod method, string endpoint, Guid tenant, Guid user)
         {
             HttpRequestMessage request = new(method, new Uri($"{endpoint}/{tenant:D}/{user:D}", UriKind.Relative));
-            request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true, NoCache = true };
             return request;
         }
 

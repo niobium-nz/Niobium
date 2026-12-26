@@ -49,14 +49,20 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 ### Authoritative Profile operations
 
 Use `IAuthoritativeProfileService<T>` for fresh, authority-bound reads and
-conditional first creation. The named client disables redirects, cookies and
-resilience retries for this capability; normal `IProfileService<T>` read/merge
+conditional first creation. The dedicated container-owned transport disables redirects, cookies, ambient
+credentials and application retry handlers for this capability; generic/client-
+factory overrides cannot select its transport. normal `IProfileService<T>` read/merge
 remains available. A read returns Found with an exact application/subject-bound
 profile, Missing only on the Profile authority's explicitly marked absence,
-or a distinct access/rejected/invalid-response/unavailable outcome. Both read
-and create use no-store requests. Creation sends the authority-defined
-registration payload with If-None-Match: * and recognizes only the explicit
-Created or conflict receipt. An uncertain mutation, including a lost response
+or a distinct access/rejected/invalid-response/unavailable outcome. Both read and create use no-cache/no-store requests; a positively aged
+response or a missing response no-store policy cannot establish authoritative
+presence/absence. The deployed Identity Profile endpoint already emits this
+policy and the explicit missing marker. A finite deadline
+(ProfileOptions.AuthoritativeTimeout, at most thirty seconds) covers
+credential acquisition, request headers and bounded response reads. Creation sends the authority-defined
+registration payload with If-None-Match: * and recognizes only the explicit Created receipt or observed precondition
+conflict. A conflict is not proof of which caller created the profile; read back
+exact identity and registration details. An uncertain mutation, including a lost response
 or post-submission cancellation, must be reconciled using the authoritative read,
 never an unconditional overwrite. Validate and authorize the product-specific
 registration in the owning domain; this capability does not enroll users or

@@ -11,6 +11,9 @@ namespace Niobium.Profile
         /// <summary>Optional workload identity explicitly selected by the host.</summary>
         public string? WorkloadIdentityClientId { get; set; }
 
+        /// <summary>Whole authoritative operation deadline, including credential and response body.</summary>
+        public TimeSpan AuthoritativeTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
         public bool TestMode { get; set; }
 
         public void Validate()

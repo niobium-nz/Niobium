@@ -32,6 +32,7 @@ public sealed class AuthoritativeProfileTests
         {
             HttpResponseMessage response = new(HttpStatusCode.NotFound);
             response.Headers.Add("Niobium-Profile", "missing");
+            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             return response;
         };
         Assert.AreEqual(ProfileOutcome.Missing, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
@@ -43,7 +44,23 @@ public sealed class AuthoritativeProfileTests
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
         handler.Response = () => Json(HttpStatusCode.OK, $$$"""{"partitionKey":"{{{tenant}}}","PartitionKey":"{{{tenant}}}","rowKey":"{{{subject}}}"}""");
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        Assert.AreEqual(5, handler.Requests);
+        handler.Response = () =>
+        {
+            HttpResponseMessage cached = new(HttpStatusCode.NotFound);
+            cached.Headers.Add("Niobium-Profile", "missing");
+            cached.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+            cached.Headers.Age = TimeSpan.FromSeconds(5);
+            return cached;
+        };
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        handler.Response = () =>
+        {
+            HttpResponseMessage unprotected = new(HttpStatusCode.NotFound);
+            unprotected.Headers.Add("Niobium-Profile", "missing");
+            return unprotected;
+        };
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        Assert.AreEqual(7, handler.Requests);
         Assert.IsTrue(handler.SawNoStore);
         Assert.AreEqual("/profile/" + tenant.ToString("D") + "/" + subject.ToString("D"), handler.LastUri!.AbsolutePath);
     }
@@ -57,7 +74,12 @@ public sealed class AuthoritativeProfileTests
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
         handler.Response = () => Json(HttpStatusCode.OK, "{");
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        handler.Response = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("fixture") };
+        handler.Response = () =>
+        {
+            HttpResponseMessage response = new(HttpStatusCode.OK) { Content = new StringContent("fixture") };
+            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+            return response;
+        };
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
         handler.Response = () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
@@ -96,8 +118,7 @@ public sealed class AuthoritativeProfileTests
     {
         ConcurrentCreateHandler handler = new();
         ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
-        FixtureService service = new(new FixtureFactory(handler, new Uri(options.ProfileServiceHost)),
-            Microsoft.Extensions.Options.Options.Create(options));
+        FixtureService service = new(handler, options);
         Task<ProfileOutcome>[] operations = [.. Enumerable.Range(0, 12).Select(i =>
             service.CreateIfAbsentAsync(tenant, subject, new { Name = $"synthetic-{i}" }))];
         ProfileOutcome[] results = await Task.WhenAll(operations);
@@ -107,7 +128,7 @@ public sealed class AuthoritativeProfileTests
     }
 
     [TestMethod]
-    public void AuthoritativeHandlerDisablesRedirectCookieAndInheritedRetries()
+    public void AuthoritativeTransportIgnoresGenericFactoryAndHasNoAmbientHandlersOrCredentials()
     {
         ServiceCollection services = new();
         services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler());
@@ -115,25 +136,65 @@ public sealed class AuthoritativeProfileTests
         {
             options.ProfileServiceHost = "https://profile.fixture.invalid";
         }, testMode: true);
+        services.AddSingleton<IHttpClientFactory>(new TrapFactory());
         using ServiceProvider provider = services.BuildServiceProvider();
-        HttpMessageHandler handler = provider.GetRequiredService<IHttpMessageHandlerFactory>()
-            .CreateHandler(Niobium.Profile.Constants.AuthoritativeHttpClientName);
-        while (handler is DelegatingHandler chain)
+        AuthoritativeProfileTransport transport = provider.GetRequiredService<AuthoritativeProfileTransport>();
+        Assert.IsInstanceOfType<SocketsHttpHandler>(transport.Handler);
+        SocketsHttpHandler sockets = (SocketsHttpHandler)transport.Handler;
+        Assert.IsFalse(sockets.AllowAutoRedirect);
+        Assert.IsFalse(sockets.UseCookies);
+        Assert.IsFalse(sockets.PreAuthenticate);
+        Assert.IsNull(sockets.Credentials);
+        Assert.IsNull(sockets.DefaultProxyCredentials);
+        using HttpClient client = transport.CreateClient();
+        Assert.AreEqual("profile.fixture.invalid", client.BaseAddress!.Host);
+        Assert.AreEqual(TimeSpan.FromSeconds(30), client.Timeout);
+    }
+
+    [TestMethod]
+    public async Task WholeDeadlineIncludesCredentialHeadersAndStalledSuccessBody()
+    {
+        ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
+        options.AuthoritativeTimeout = TimeSpan.FromMilliseconds(200);
+
+        FixtureHandler handler = new();
+        FixtureService credential = new(handler, options, stallCredential: true);
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await credential.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        Assert.AreEqual(ProfileOutcome.Unavailable, await credential.CreateIfAbsentAsync(tenant, subject, new { Name = "synthetic" }));
+        Assert.AreEqual(0, handler.Requests);
+
+        FixtureService stalled = new(new StalledHeaderHandler(), options);
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await stalled.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        Assert.AreEqual(ProfileOutcome.Uncertain, await stalled.CreateIfAbsentAsync(tenant, subject, new { Name = "synthetic" }));
+
+        handler.Response = () =>
         {
-            Assert.IsNotInstanceOfType<ResilienceHandler>(handler);
-            handler = chain.InnerHandler!;
-        }
-        if (handler is SocketsHttpHandler sockets)
+            HttpResponseMessage response = new(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody()) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+            return response;
+        };
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await new FixtureService(handler, options).ReadAuthoritativeAsync(tenant, subject)).Outcome);
+    }
+
+    [TestMethod]
+    public async Task CallerCancellationOfReadRemainsCancellationAndLegacyConstructorCannotUseFactory()
+    {
+        ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
+        FixtureService service = new(new StalledHeaderHandler(), options);
+        using CancellationTokenSource caller = new(TimeSpan.FromMilliseconds(100));
+        try
         {
-            Assert.IsFalse(sockets.AllowAutoRedirect);
-            Assert.IsFalse(sockets.UseCookies);
+            _ = await service.ReadAuthoritativeAsync(tenant, subject, caller.Token);
+            Assert.Fail("Caller cancellation must not become a service outcome.");
         }
-        else
+        catch (OperationCanceledException)
         {
-            Assert.IsInstanceOfType<HttpClientHandler>(handler);
-            Assert.IsFalse(((HttpClientHandler)handler).AllowAutoRedirect);
-            Assert.IsFalse(((HttpClientHandler)handler).UseCookies);
+            Assert.IsTrue(caller.IsCancellationRequested);
         }
+        LegacyFixture legacy = new(options);
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await legacy.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        Assert.AreEqual(ProfileOutcome.Unavailable, await legacy.CreateIfAbsentAsync(tenant, subject, new { Name = "synthetic" }));
     }
 
     [TestMethod]
@@ -186,8 +247,8 @@ public sealed class AuthoritativeProfileTests
         Assert.AreNotSame(one.Services.GetRequiredService<ProfileWorkloadTokenSource>(), two.Services.GetRequiredService<ProfileWorkloadTokenSource>());
         Assert.IsInstanceOfType<ServicePrincipalProfileService<FixtureProfile>>(one.Services.GetRequiredService<IProfileService<FixtureProfile>>());
         Assert.IsInstanceOfType<ServicePrincipalProfileService<FixtureProfile>>(two.Services.GetRequiredService<IAuthoritativeProfileService<FixtureProfile>>());
-        using HttpClient first = one.Services.GetRequiredService<IHttpClientFactory>().CreateClient(Niobium.Profile.Constants.AuthoritativeHttpClientName);
-        using HttpClient second = two.Services.GetRequiredService<IHttpClientFactory>().CreateClient(Niobium.Profile.Constants.AuthoritativeHttpClientName);
+        using HttpClient first = one.Services.GetRequiredService<AuthoritativeProfileTransport>().CreateClient();
+        using HttpClient second = two.Services.GetRequiredService<AuthoritativeProfileTransport>().CreateClient();
         Assert.AreEqual("first.fixture.invalid", first.BaseAddress!.Host);
         Assert.AreEqual("second.fixture.invalid", second.BaseAddress!.Host);
         await Task.CompletedTask;
@@ -199,7 +260,7 @@ public sealed class AuthoritativeProfileTests
         FixtureHandler handler = new();
         ProfileOptions options = OptionsFor("a.fixture.invalid", "a-resource");
         options.ProfileServiceEndpoint = "//other.fixture.invalid";
-        FixtureService service = new(new FixtureFactory(handler, new Uri(options.ProfileServiceHost)), Microsoft.Extensions.Options.Options.Create(options));
+        FixtureService service = new(handler, options);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => service.ReadAuthoritativeAsync(tenant, subject));
         Assert.AreEqual(0, handler.Requests);
     }
@@ -207,7 +268,7 @@ public sealed class AuthoritativeProfileTests
     private static FixtureService Create(FixtureHandler handler)
     {
         ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
-        return new FixtureService(new FixtureFactory(handler, new Uri(options.ProfileServiceHost)), Microsoft.Extensions.Options.Options.Create(options));
+        return new FixtureService(handler, options);
     }
 
     private static ProfileOptions OptionsFor(string host, string resource) => new()
@@ -218,25 +279,64 @@ public sealed class AuthoritativeProfileTests
     };
 
     private static HttpResponseMessage Json(HttpStatusCode status, string value)
-        => new(status) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
-
-    private sealed class FixtureService(IHttpClientFactory factory, IOptions<ProfileOptions> options)
-        : GenericProfileService<FixtureProfile>(factory, options, NullLogger<GenericProfileService<FixtureProfile>>.Instance)
     {
-        protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
+        HttpResponseMessage response = new(status) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
+        response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+        return response;
+    }
+
+    private sealed class FixtureService(HttpMessageHandler handler, ProfileOptions options, bool stallCredential = false)
+        : GenericProfileService<FixtureProfile>(new TrapFactory(), Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<GenericProfileService<FixtureProfile>>.Instance, new AuthoritativeProfileTransport(options, handler))
+    {
+        protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
         {
+            if (stallCredential)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
-            return Task.FromResult<HttpClient?>(httpClient);
+            return httpClient;
         }
     }
 
-    private sealed class FixtureFactory(HttpMessageHandler handler, Uri uri) : IHttpClientFactory
+    private sealed class LegacyFixture(ProfileOptions options)
+        : GenericProfileService<FixtureProfile>(new TrapFactory(), Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<GenericProfileService<FixtureProfile>>.Instance)
     {
-        public HttpClient CreateClient(string name)
+        protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("Legacy transport must not be selected for authoritative operations.");
+    }
+
+    private sealed class TrapFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw new InvalidOperationException("Unverified generic HTTP factory must not be used.");
+    }
+
+    private sealed class StalledHeaderHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.AreEqual(Niobium.Profile.Constants.AuthoritativeHttpClientName, name);
-            return new HttpClient(handler, disposeHandler: false) { BaseAddress = uri };
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Synthetic request unexpectedly finished.");
         }
+    }
+
+    private sealed class StalledBody : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class FixtureHandler : HttpMessageHandler
@@ -251,7 +351,7 @@ public sealed class AuthoritativeProfileTests
         {
             Requests++;
             LastUri = request.RequestUri;
-            SawNoStore = request.Headers.CacheControl?.NoStore == true;
+            SawNoStore = request.Headers.CacheControl?.NoStore == true && request.Headers.CacheControl?.NoCache == true;
             SawConditional = request.Headers.IfNoneMatch.Any(item => item == EntityTagHeaderValue.Any);
             Assert.AreEqual("synthetic-token", request.Headers.Authorization?.Parameter);
             return Task.FromResult(Response());

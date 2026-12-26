@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Niobium.Profile;
@@ -10,8 +10,8 @@ namespace Niobium.Platform.Profile
         IHttpContextAccessor httpContextAccessor,
         IHttpClientFactory httpClientFactory,
         IOptions<ProfileOptions> options,
-        ILogger<GenericProfileService<T>> logger)
-            : GenericProfileService<T>(httpClientFactory, options, logger), IProfileService<T>
+        ILogger<GenericProfileService<T>> logger, AuthoritativeProfileTransport authoritativeTransport)
+            : GenericProfileService<T>(httpClientFactory, options, logger, authoritativeTransport), IProfileService<T>
             where T : class, IProfile
     {
         protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)

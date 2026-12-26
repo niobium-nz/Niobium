@@ -9,8 +9,9 @@ internal sealed class ServicePrincipalProfileService<T>(
     IHttpClientFactory httpClientFactory,
     IOptions<ProfileOptions> options,
     ILogger<GenericProfileService<T>> logger,
-    ProfileWorkloadTokenSource tokens)
-        : GenericProfileService<T>(httpClientFactory, options, logger) where T : class, IProfile
+    ProfileWorkloadTokenSource tokens,
+    AuthoritativeProfileTransport authoritativeTransport)
+        : GenericProfileService<T>(httpClientFactory, options, logger, authoritativeTransport) where T : class, IProfile
 {
     protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
     {
