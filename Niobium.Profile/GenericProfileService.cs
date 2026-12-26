@@ -44,21 +44,27 @@ namespace Niobium.Profile
             }
 
             HttpClient? httpClient = await GetHttpClientAsync(cancellationToken.Value);
-            return httpClient == null
-                ? null
-                : await httpClient.GetFromJsonAsync<T>($"{ProfileEndpoint}/{tenant}/{user}", cancellationToken: cancellationToken.Value)
-                .ContinueWith(t =>
-                {
-                    if (t.IsFaulted)
-                    {
-                        if (t.Exception != null)
-                        {
-                            logger.LogError(t.Exception, "Error retrieving profile from upstream.");
-                            throw new ApplicationException(InternalError.InternalServerError, "Error retrieving profile.", t.Exception);
-                        }
-                    }
-                    return t.Result;
-                }, cancellationToken.Value);
+            if (httpClient == null)
+                return null;
+
+            try
+            {
+                // Preserve ordinary Web deserialization, but never let its case-insensitive
+                // binding silently choose between duplicate logical durable fields.
+                JsonElement body = await httpClient.GetFromJsonAsync<JsonElement>($"{ProfileEndpoint}/{tenant}/{user}", cancellationToken: cancellationToken.Value);
+                if (body.ValueKind == JsonValueKind.Null)
+                    return null;
+                if (!HasUniqueProfileFields(body))
+                    throw new JsonException();
+                return body.Deserialize<T>(authoritativeJson);
+            }
+            catch (Exception error) when (error is JsonException or HttpRequestException or IOException or NotSupportedException
+                || error is OperationCanceledException && !cancellationToken.Value.IsCancellationRequested)
+            {
+                // The Profile body or native exception may contain private business values.
+                logger.LogWarning("The Profile response could not be read.");
+                throw new ApplicationException(InternalError.InternalServerError, "Error retrieving profile.");
+            }
         }
 
         public async Task MergeAsync(Guid tenant, Guid user, T profile, CancellationToken? cancellationToken = null)
@@ -67,26 +73,28 @@ namespace Niobium.Profile
 
             HttpClient? httpClient = await GetHttpClientAsync(cancellationToken.Value);
             if (httpClient == null)
-            {
                 return;
-            }
 
             string json = JsonMarshaller.Marshall(profile);
             using StringContent content = new(json, Encoding.UTF8, "application/json");
-            await httpClient.PutAsync($"{ProfileEndpoint}/{tenant}/{user}", content, cancellationToken: cancellationToken.Value)
-                .ContinueWith(t =>
-                {
-                    if (t.IsFaulted)
-                    {
-                        if (t.Exception != null)
-                        {
-                            logger.LogError(t.Exception, "Error merging profile to upstream.");
-                            throw new ApplicationException(InternalError.InternalServerError, "Error merging profile.", t.Exception);
-                        }
-                    }
-                }, cancellationToken.Value);
-
-            this.profile = default;
+            try
+            {
+                using HttpResponseMessage response = await httpClient.PutAsync($"{ProfileEndpoint}/{tenant}/{user}", content, cancellationToken: cancellationToken.Value);
+                if (!response.IsSuccessStatusCode)
+                    throw new ApplicationException((int)response.StatusCode, "The Profile merge was not accepted.");
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException
+                || error is OperationCanceledException && !cancellationToken.Value.IsCancellationRequested)
+            {
+                logger.LogWarning("The Profile merge response could not be received.");
+                throw new ApplicationException(InternalError.InternalServerError, "Error merging profile.");
+            }
+            finally
+            {
+                // Even an unavailable or conflicting response is not proof that a prior cached
+                // representation remains current. Do not silently reissue the mutation here.
+                this.profile = default;
+            }
         }
 
         private const int MaximumProfileBytes = 1024 * 1024;
@@ -109,22 +117,22 @@ namespace Niobium.Profile
                     return new(ProfileOutcome.AccessDenied);
                 using HttpRequestMessage request = Request(HttpMethod.Get, endpoint, tenant, user);
                 using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                if (result.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound
-                    && (result.Headers.CacheControl?.NoStore != true || result.Headers.Age is { } age && age > TimeSpan.Zero))
+                if (result.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound or HttpStatusCode.Conflict
+                    && !IsFresh(result))
                     return new(ProfileOutcome.Unavailable);
                 if (result.StatusCode == HttpStatusCode.NotFound)
                 {
-                    bool marked = result.Headers.TryGetValues("Niobium-Profile", out var markers)
-                        && markers.SequenceEqual(["missing"], StringComparer.Ordinal);
-                    return new(marked ? ProfileOutcome.Missing : ProfileOutcome.Unavailable);
+                    return new(HasProfileMarker(result, "missing") ? ProfileOutcome.Missing : ProfileOutcome.Unavailable);
                 }
+                if (result.StatusCode == HttpStatusCode.Conflict && HasProfileMarker(result, "ambiguous"))
+                    return new(ProfileOutcome.InvalidResponse);
                 if (result.StatusCode != HttpStatusCode.OK)
                     return new(ReadFailure(result.StatusCode));
                 byte[]? body = await ReadBoundedJsonAsync(result.Content, deadline.Token);
                 if (body == null)
                     return new(ProfileOutcome.InvalidResponse);
                 using JsonDocument document = JsonDocument.Parse(body);
-                if (document.RootElement.ValueKind != JsonValueKind.Object
+                if (!HasUniqueProfileFields(document.RootElement)
                     || !MatchesIdentity(document.RootElement, "partitionKey", tenant)
                     || !MatchesIdentity(document.RootElement, "rowKey", user))
                     return new(ProfileOutcome.InvalidResponse);
@@ -146,14 +154,42 @@ namespace Niobium.Profile
             }
         }
 
-        public async Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user,
+        public Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user,
             TRegistration registration, CancellationToken cancellationToken = default) where TRegistration : class
+            => CreateIfAbsentAsync(tenant, user, registration, ProfileRegistrationFieldNames.CamelCase, cancellationToken);
+
+        public async Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user,
+            TRegistration registration, ProfileRegistrationFieldNames fieldNames, CancellationToken cancellationToken) where TRegistration : class
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (tenant == Guid.Empty || user == Guid.Empty || registration == null
-                || registration is IProfile profile && (profile.PartitionKey != tenant || profile.RowKey != user))
+                || registration is IProfile profile && (profile.PartitionKey != tenant || profile.RowKey != user)
+                || !Enum.IsDefined(fieldNames))
                 return ProfileOutcome.Rejected;
             if (authoritativeTransport?.IsAvailable != true)
                 return ProfileOutcome.Unavailable;
+            // Validate the exact bytes before selecting a credential. The explicit enum is a
+            // constrained durable schema decision, not a caller-provided serializer/transport.
+            byte[] body;
+            try
+            {
+                JsonSerializerOptions json = fieldNames == ProfileRegistrationFieldNames.DeclaredMemberNames
+                    ? JsonSerializerOptions.Default : authoritativeJson;
+                body = JsonSerializer.SerializeToUtf8Bytes(registration, json);
+                if (body.Length > MaximumProfileBytes)
+                    return ProfileOutcome.Rejected;
+                using JsonDocument payload = JsonDocument.Parse(body);
+                if (!HasUniqueProfileFields(payload.RootElement)
+                    || !MatchesIdentity(payload.RootElement, "partitionKey", tenant, required: false)
+                    || !MatchesIdentity(payload.RootElement, "rowKey", user, required: false))
+                    return ProfileOutcome.Rejected;
+            }
+            catch (Exception error) when (error is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                return ProfileOutcome.Rejected;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
             bool submitted = false;
@@ -163,14 +199,6 @@ namespace Niobium.Profile
                 using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, deadline);
                 if (client == null)
                     return ProfileOutcome.AccessDenied;
-                byte[] body = JsonSerializer.SerializeToUtf8Bytes(registration, authoritativeJson);
-                if (body.Length > MaximumProfileBytes)
-                    return ProfileOutcome.Rejected;
-                using JsonDocument payload = JsonDocument.Parse(body);
-                if (payload.RootElement.ValueKind != JsonValueKind.Object
-                    || !MatchesIdentity(payload.RootElement, "partitionKey", tenant, required: false)
-                    || !MatchesIdentity(payload.RootElement, "rowKey", user, required: false))
-                    return ProfileOutcome.Rejected;
                 using HttpRequestMessage request = Request(HttpMethod.Put, endpoint, tenant, user);
                 request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
                 request.Content = new ByteArrayContent(body);
@@ -187,10 +215,6 @@ namespace Niobium.Profile
                     // Unexpected success, redirect, timeout, or upstream failure is not a create receipt.
                     _ => ProfileOutcome.Uncertain,
                 };
-            }
-            catch (JsonException) when (!submitted)
-            {
-                return ProfileOutcome.Rejected;
             }
             catch (ApplicationException error) when (!submitted && error.ErrorCode is InternalError.AuthenticationRequired or InternalError.Forbidden)
             {
@@ -259,6 +283,26 @@ namespace Niobium.Profile
                 request.Dispose();
                 throw;
             }
+        }
+
+        private static bool IsFresh(HttpResponseMessage response)
+            => response.Headers.CacheControl?.NoStore == true && !(response.Headers.Age is { } age && age > TimeSpan.Zero);
+
+        private static bool HasProfileMarker(HttpResponseMessage response, string value)
+            => response.Headers.TryGetValues("Niobium-Profile", out var markers)
+                && markers.SequenceEqual([value], StringComparer.Ordinal);
+
+        // Profile authority fields are a flat, case-insensitive logical namespace, even
+        // when their durable spelling is preserved. No last-property-wins interpretation.
+        private static bool HasUniqueProfileFields(JsonElement profile)
+        {
+            if (profile.ValueKind != JsonValueKind.Object)
+                return false;
+            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty property in profile.EnumerateObject())
+                if (!names.Add(property.Name))
+                    return false;
+            return true;
         }
 
         private static bool MatchesIdentity(JsonElement profile, string name, Guid expected, bool required = true)
