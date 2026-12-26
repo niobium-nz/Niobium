@@ -17,6 +17,7 @@
     <ProjectReference Include="../../Niobium.Platform.Identity/Niobium.Platform.Identity.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Profile/Niobium.Platform.Profile.csproj" />
     <ProjectReference Include="../../Niobium.Channel.Identity/Niobium.Channel.Identity.csproj" />
+    <ProjectReference Include="../../Niobium.Channel.Profile/Niobium.Channel.Profile.csproj" />
     <ProjectReference Include="../../Niobium.Channel.Identity.Blazor/Niobium.Channel.Identity.Blazor.csproj" />
     <ProjectReference Include="../../Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj" />
     <ProjectReference Include="../../Niobium.WhatsApp.Waha/Niobium.WhatsApp.Waha.csproj" />

@@ -210,7 +210,7 @@ namespace Niobium.Profile
             CancellationToken cancellationToken = deadline.Token;
             try
             {
-                // The named client is authority-bound before selecting credentials; an endpoint
+                // The dedicated client is authority-bound before selecting credentials; an endpoint
                 // cannot be an absolute URI, a network-path reference, or carry query/fragment.
                 if (client.BaseAddress is not { Scheme: "https", AbsolutePath: "/", UserInfo: "", Query: "", Fragment: "" }
                     || !Uri.TryCreate(Options.Value.ProfileServiceHost, UriKind.Absolute, out Uri? configured)

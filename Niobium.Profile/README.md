@@ -67,3 +67,9 @@ or post-submission cancellation, must be reconciled using the authoritative read
 never an unconditional overwrite. Validate and authorize the product-specific
 registration in the owning domain; this capability does not enroll users or
 assign entitlements.
+
+The existing legacy Profile DI registration does not construct the dedicated
+transport. Explicit authoritative operations use supported native/server
+transports only; the browser/WASM Channel capability returns Unavailable and
+does not open or fall back to a less restricted transport. Legacy read/merge
+remain available in browser hosts.

@@ -21,12 +21,12 @@ namespace Niobium.Platform.Profile
                 builder.Services.AddSingleton(sp => new ProfileWorkloadTokenSource(
                     sp.GetRequiredService<IOptions<ProfileOptions>>().Value));
                 builder.Services.AddTransient(typeof(IProfileService<>), typeof(ServicePrincipalProfileService<>));
-                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(ServicePrincipalProfileService<>));
+                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(AuthoritativeServicePrincipalProfileService<>));
             }
             else
             {
                 builder.Services.AddTransient(typeof(IProfileService<>), typeof(ClientTokenProfileService<>));
-                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(ClientTokenProfileService<>));
+                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(AuthoritativeClientTokenProfileService<>));
             }
         }
     }

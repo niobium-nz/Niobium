@@ -5,14 +5,18 @@ using System.Net.Http.Headers;
 
 namespace Niobium.Platform.Profile;
 
-internal sealed class ServicePrincipalProfileService<T>(
-    IHttpClientFactory httpClientFactory,
-    IOptions<ProfileOptions> options,
-    ILogger<GenericProfileService<T>> logger,
-    ProfileWorkloadTokenSource tokens,
-    AuthoritativeProfileTransport authoritativeTransport)
-        : GenericProfileService<T>(httpClientFactory, options, logger, authoritativeTransport) where T : class, IProfile
+internal class ServicePrincipalProfileService<T> : GenericProfileService<T> where T : class, IProfile
 {
+    private readonly ProfileWorkloadTokenSource tokens;
+
+    public ServicePrincipalProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+        ILogger<GenericProfileService<T>> logger, ProfileWorkloadTokenSource tokens)
+        : base(httpClientFactory, options, logger) => this.tokens = tokens;
+
+    protected ServicePrincipalProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+        ILogger<GenericProfileService<T>> logger, ProfileWorkloadTokenSource tokens, AuthoritativeProfileTransport transport)
+        : base(httpClientFactory, options, logger, transport) => this.tokens = tokens;
+
     protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
     {
         string token = await tokens.GetAsync(httpClient.BaseAddress, Options.Value.ProfileAppID, cancellationToken);
@@ -20,3 +24,8 @@ internal sealed class ServicePrincipalProfileService<T>(
         return httpClient;
     }
 }
+
+internal sealed class AuthoritativeServicePrincipalProfileService<T>(IHttpClientFactory httpClientFactory,
+    IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger, ProfileWorkloadTokenSource tokens,
+    AuthoritativeProfileTransport transport) : ServicePrincipalProfileService<T>(httpClientFactory, options, logger, tokens, transport)
+    where T : class, IProfile;

@@ -7,6 +7,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Niobium.Platform.Profile;
+using Niobium.Identity;
+using Microsoft.IdentityModel.JsonWebTokens;
+using System.Security.Claims;
 using Niobium.Profile;
 using System.Net;
 using System.Net.Http.Headers;
@@ -255,6 +258,33 @@ public sealed class AuthoritativeProfileTests
     }
 
     [TestMethod]
+    public void LegacyChannelAndPlatformResolutionDoNotConstructAuthoritativeTransport()
+    {
+        ServiceCollection channel = new();
+        channel.AddSingleton<IAuthenticator>(new UnauthenticatedFixture());
+        Niobium.Channel.Profile.DependencyModule.AddProfile(channel, profile =>
+        {
+            profile.ProfileServiceHost = "https://channel.fixture.invalid";
+        }, testMode: true);
+        channel.AddSingleton<AuthoritativeProfileTransport>(_ => throw new InvalidOperationException("Authoritative transport not available."));
+        using ServiceProvider channelHost = channel.BuildServiceProvider();
+        Assert.IsInstanceOfType<Niobium.Channel.Profile.ChannelProfileService<FixtureProfile>>(
+            channelHost.GetRequiredService<IProfileService<FixtureProfile>>());
+
+        HostApplicationBuilder host = Host.CreateApplicationBuilder();
+        host.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ProfileOptions:ProfileServiceHost"] = "https://platform.fixture.invalid",
+            ["ProfileOptions:ProfileAppID"] = "fixture",
+        });
+        Niobium.Platform.Profile.DependencyModule.AddProfile(host, useServicePrincipalAuthentication: true);
+        host.Services.AddSingleton<AuthoritativeProfileTransport>(_ => throw new InvalidOperationException("Authoritative transport not available."));
+        using IHost platformHost = host.Build();
+        Assert.IsInstanceOfType<ServicePrincipalProfileService<FixtureProfile>>(
+            platformHost.Services.GetRequiredService<IProfileService<FixtureProfile>>());
+    }
+
+    [TestMethod]
     public async Task InvalidEndpointCannotSelectAnAuthorityOrSendCredentials()
     {
         FixtureHandler handler = new();
@@ -370,6 +400,19 @@ public sealed class AuthoritativeProfileTests
             cancellationToken.ThrowIfCancellationRequested();
             return new(sequence == 1 ? HttpStatusCode.Created : HttpStatusCode.PreconditionFailed);
         }
+    }
+
+    private sealed class UnauthenticatedFixture : IAuthenticator
+    {
+        public JsonWebToken? IDToken => null;
+        public JsonWebToken? AccessToken => null;
+        public Task<bool> GetAuthenticateStatus(CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<IEnumerable<Claim>?> GetClaimsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<LoginResult> LoginAsync(string scheme, string identity, string? credential, bool remember, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task LogoutAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<string> RetrieveResourceTokenAsync(ResourceType type, string resource, string? partition = null, string? id = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class TokenFixture(string token) : TokenCredential

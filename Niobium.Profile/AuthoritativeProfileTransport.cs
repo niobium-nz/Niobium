@@ -12,8 +12,13 @@ public sealed class AuthoritativeProfileTransport : IDisposable
     private readonly TimeSpan timeout;
     internal HttpMessageHandler Handler { get; }
 
-    internal AuthoritativeProfileTransport(ProfileOptions options)
-        : this(options, new SocketsHttpHandler
+    internal AuthoritativeProfileTransport(ProfileOptions options) : this(options, CreateHandler()) { }
+
+    private static SocketsHttpHandler CreateHandler()
+    {
+        if (OperatingSystem.IsBrowser())
+            throw new PlatformNotSupportedException("Authoritative Profile transport requires a native or server host.");
+        return new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
@@ -21,8 +26,8 @@ public sealed class AuthoritativeProfileTransport : IDisposable
             DefaultProxyCredentials = null,
             PreAuthenticate = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        })
-    { }
+        };
+    }
 
     // Internal fixture seam; public/custom callers cannot replace the production handler.
     internal AuthoritativeProfileTransport(ProfileOptions options, HttpMessageHandler handler)
