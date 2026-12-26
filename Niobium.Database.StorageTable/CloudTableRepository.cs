@@ -15,6 +15,10 @@ namespace Niobium.Database.StorageTable
         private static readonly List<string> minimumSelects = [nameof(ITableEntity.PartitionKey), nameof(ITableEntity.RowKey)];
         private static readonly EntityBag<T> emptyResult = new(emptyList, null);
         private readonly ILogger logger = logger;
+        // Actual client provenance, not just a factory configuration flag. A derived repository
+        // may override GetTableAsync and substitute a client with unknown replay behavior.
+        private readonly ConditionalWeakTable<TableClient, SingleAttemptClient> singleAttemptClients = new();
+        private sealed class SingleAttemptClient { }
 
         public string? TableName { get; set; }
 
@@ -25,6 +29,10 @@ namespace Niobium.Database.StorageTable
                 TableClient table = await GetTableAsync(DatabasePermissions.Query, partitionKey, cancellationToken);
                 NullableResponse<EntityDictionary> response = await table.GetEntityIfExistsAsync<EntityDictionary>(partitionKey, rowKey, select: minimumSelects, cancellationToken: cancellationToken);
                 return response.HasValue;
+            }
+            catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
+            {
+                throw StorageTableFailure.Read(e);
             }
             catch (RequestFailedException e)
             {
@@ -43,6 +51,10 @@ namespace Niobium.Database.StorageTable
 
                 return response.HasValue ? response.Value!.FromTableEntity<T>() : default;
             }
+            catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
+            {
+                throw StorageTableFailure.Read(e);
+            }
             catch (RequestFailedException e)
             {
                 string errorMessage = $"An Error occurred with status code {e.Status} while retrieving entity {partitionKey} -> {rowKey}: {e.Message}";
@@ -51,7 +63,11 @@ namespace Niobium.Database.StorageTable
             }
         }
 
-        public async Task<IEnumerable<T>> CreateAsync(IEnumerable<T> entities, bool replaceIfExist = false, DateTimeOffset? expiry = null, CancellationToken cancellationToken = default)
+        public Task<IEnumerable<T>> CreateAsync(IEnumerable<T> entities, bool replaceIfExist = false, DateTimeOffset? expiry = null, CancellationToken cancellationToken = default)
+            => RunWriteAsync(state => CreateCoreAsync(entities, replaceIfExist, expiry, state, cancellationToken));
+
+        private async Task<IEnumerable<T>> CreateCoreAsync(IEnumerable<T> entities, bool replaceIfExist, DateTimeOffset? expiry,
+            WriteProgress? state, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(entities);
             if (!entities.Any())
@@ -78,22 +94,24 @@ namespace Niobium.Database.StorageTable
 
             TableClient table = await GetTableAsync(DatabasePermissions.Add, cancellationToken: cancellationToken);
             IEnumerable<EntityDictionary> result = replaceIfExist
-                ? await ExecuteBatchWithRetryAsync(
-                    DatabasePermissions.Add,
+                ? await ExecuteWriteAsync(state, table, DatabasePermissions.Add,
                     tableEntities,
                     async (entity, token) => await table.UpsertEntityAsync(entity, cancellationToken: cancellationToken),
                     entity => new TableTransactionAction(TableTransactionActionType.UpsertReplace, entity),
                     cancellationToken: cancellationToken)
-                : await ExecuteBatchWithRetryAsync(
-                    DatabasePermissions.Add,
+                : await ExecuteWriteAsync(state, table, DatabasePermissions.Add,
                     tableEntities,
                     async (entity, token) => await table.AddEntityAsync(entity, cancellationToken: cancellationToken),
                     entity => new TableTransactionAction(TableTransactionActionType.Add, entity),
                     cancellationToken: cancellationToken);
-            return result.Select(r => r.FromTableEntity<T>());
+            return state == null ? result.Select(r => r.FromTableEntity<T>()) : [.. result.Select(r => r.FromTableEntity<T>())];
         }
 
-        public async Task<IEnumerable<T>> UpdateAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool mergeIfExists = false, CancellationToken cancellationToken = default)
+        public Task<IEnumerable<T>> UpdateAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool mergeIfExists = false, CancellationToken cancellationToken = default)
+            => RunWriteAsync(state => UpdateCoreAsync(entities, preconditionCheck, mergeIfExists, state, cancellationToken));
+
+        private async Task<IEnumerable<T>> UpdateCoreAsync(IEnumerable<T> entities, bool preconditionCheck, bool mergeIfExists,
+            WriteProgress? state, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(entities);
 
@@ -105,8 +123,7 @@ namespace Niobium.Database.StorageTable
             IEnumerable<EntityDictionary> tableEntities = ToTableEntities(entities, preconditionCheck);
             TableClient table = await GetTableAsync(DatabasePermissions.Update, cancellationToken: cancellationToken);
 
-            IEnumerable<EntityDictionary> result = await ExecuteBatchWithRetryAsync(
-                DatabasePermissions.Update,
+            IEnumerable<EntityDictionary> result = await ExecuteWriteAsync(state, table, DatabasePermissions.Update,
                 tableEntities,
                 async (entity, token) =>
                 {
@@ -124,10 +141,18 @@ namespace Niobium.Database.StorageTable
                         etag: entity.ETag);
                 },
                 cancellationToken: cancellationToken);
-            return result.Select(r => r.FromTableEntity<T>());
+            return state == null ? result.Select(r => r.FromTableEntity<T>()) : [.. result.Select(r => r.FromTableEntity<T>())];
         }
 
-        public async Task DeleteAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool successIfNotExist = true, CancellationToken cancellationToken = default)
+        public Task DeleteAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool successIfNotExist = true, CancellationToken cancellationToken = default)
+            => RunWriteAsync(async state =>
+            {
+                await DeleteCoreAsync(entities, preconditionCheck, successIfNotExist, state, cancellationToken);
+                return true;
+            });
+
+        private async Task DeleteCoreAsync(IEnumerable<T> entities, bool preconditionCheck, bool successIfNotExist,
+            WriteProgress? state, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(entities);
 
@@ -139,8 +164,7 @@ namespace Niobium.Database.StorageTable
             IEnumerable<EntityDictionary> tableEntities = ToTableEntities(entities, preconditionCheck);
             TableClient table = await GetTableAsync(DatabasePermissions.Delete, cancellationToken: cancellationToken);
 
-            await ExecuteBatchWithRetryAsync(
-                DatabasePermissions.Delete,
+            await ExecuteWriteAsync(state, table, DatabasePermissions.Delete,
                 tableEntities,
                 async (entity, token) => await table.DeleteEntityAsync(
                     entity.PartitionKey,
@@ -177,6 +201,18 @@ namespace Niobium.Database.StorageTable
 
         protected virtual async Task<EntityBag<T>> QueryAsync(string? filter, int limit, IList<string>? fields = null, string? continuationToken = null, CancellationToken cancellationToken = default)
         {
+            try
+            {
+                return await QueryPageCoreAsync(filter, limit, fields, continuationToken, cancellationToken);
+            }
+            catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
+            {
+                throw StorageTableFailure.Read(e);
+            }
+        }
+
+        private async Task<EntityBag<T>> QueryPageCoreAsync(string? filter, int limit, IList<string>? fields, string? continuationToken, CancellationToken cancellationToken)
+        {
             int? maxPerPage = FigureMaxQueryPageSize(limit);
             string? partition = ParsePartitionKey(filter);
             TableClient table = await GetTableAsync(DatabasePermissions.Query, partition, cancellationToken: cancellationToken);
@@ -200,13 +236,35 @@ namespace Niobium.Database.StorageTable
 
         protected virtual async IAsyncEnumerable<T> QueryAsync(string? filter, IList<string>? fields = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            await using IAsyncEnumerator<T> enumerator = QueryStreamCoreAsync(filter, fields, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            while (true)
+            {
+                bool more;
+                T item;
+                try
+                {
+                    more = await enumerator.MoveNextAsync();
+                    if (!more)
+                        break;
+                    item = enumerator.Current;
+                }
+                catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
+                {
+                    throw StorageTableFailure.Read(e);
+                }
+                yield return item;
+            }
+        }
+
+        private async IAsyncEnumerable<T> QueryStreamCoreAsync(string? filter, IList<string>? fields, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
             string? partition = ParsePartitionKey(filter);
             TableClient table = await GetTableAsync(DatabasePermissions.Query, partition, cancellationToken: cancellationToken);
             AsyncPageable<EntityDictionary> result = table.QueryAsync<EntityDictionary>(
                 filter: filter,
                 select: fields,
                 cancellationToken: cancellationToken);
-            await foreach (EntityDictionary item in result)
+            await foreach (EntityDictionary item in result.WithCancellation(cancellationToken))
             {
                 if (item != null)
                 {
@@ -217,6 +275,96 @@ namespace Niobium.Database.StorageTable
                     }
                 }
             }
+        }
+
+        // This state is local to a single logical write, never the repository or a shared client.
+        private sealed class WriteProgress
+        {
+            public bool Submitted { get; set; }
+            public bool PreviousWriteConfirmed { get; set; }
+            public bool SingleAttemptProven { get; set; }
+        }
+
+        private async Task<TResult> RunWriteAsync<TResult>(Func<WriteProgress?, Task<TResult>> action)
+        {
+            if (!clientFactory.ReportSemanticFailures)
+                return await action(null);
+            WriteProgress state = new();
+            try
+            {
+                return await action(state);
+            }
+            catch (Exception e)
+            {
+                throw StorageTableFailure.Write(e, state.PreviousWriteConfirmed, state.Submitted,
+                    state.SingleAttemptProven);
+            }
+        }
+
+        private async Task<IEnumerable<TEntity>> ExecuteWriteAsync<TEntity>(WriteProgress? state,
+            TableClient table, DatabasePermissions permission, IEnumerable<TEntity> entities,
+            Func<TEntity, CancellationToken, Task<Response>> singleOperation,
+            Func<TEntity, TableTransactionAction> batchOperation,
+            IEnumerable<HttpStatusCode>? errorSuppressed = null,
+            CancellationToken cancellationToken = default) where TEntity : ITableEntity
+        {
+            if (state == null)
+                return await ExecuteBatchWithRetryAsync(permission, entities, singleOperation, batchOperation,
+                    errorSuppressed, cancellationToken);
+
+            state.SingleAttemptProven = singleAttemptClients.TryGetValue(table, out _);
+            List<TEntity> values = [.. entities];
+            // A multi-entity atomic transaction with a missing member is not a successful
+            // idempotent delete. For the explicit success-if-missing policy use individual
+            // conditional deletes; their progress still belongs to the entire logical write.
+            if (values.Count == 1 || errorSuppressed?.Contains(HttpStatusCode.NotFound) == true)
+            {
+                foreach (TEntity entity in values)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    state.Submitted = true;
+                    try
+                    {
+                        Response response = await singleOperation(entity, cancellationToken);
+                        if (response.IsError)
+                            throw new RequestFailedException(response);
+                        state.PreviousWriteConfirmed = true;
+                        state.Submitted = false;
+                        if (response.Headers.ETag.HasValue)
+                            entity.ETag = response.Headers.ETag.Value;
+                    }
+                    catch (RequestFailedException error) when (state.SingleAttemptProven
+                        && errorSuppressed?.Contains(HttpStatusCode.NotFound) == true
+                        && error.Status == 404 && error.ErrorCode is "ResourceNotFound" or "EntityNotFound")
+                    {
+                        state.Submitted = false;
+                    }
+                }
+                return values;
+            }
+
+            foreach (List<TableTransactionAction> group in BuildBatchGroups(values, batchOperation))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                state.Submitted = true;
+                Response<IReadOnlyList<Response>> response = await table.SubmitTransactionAsync(group, cancellationToken: cancellationToken);
+                // A malformed or partial result never establishes definitive rejection; the
+                // outer transaction may have committed. Mark it before interpreting receipts.
+                if (response.GetRawResponse().IsError)
+                    throw new RequestFailedException(response.GetRawResponse());
+                state.PreviousWriteConfirmed = true;
+                state.Submitted = false;
+                if (response.Value.Count != group.Count)
+                    throw new InvalidOperationException("Repository transaction receipt count did not match submission.");
+                List<ITableEntity> batchedEntities = [.. group.Select(action => action.Entity)];
+                for (int i = 0; i < response.Value.Count; i++)
+                {
+                    if (response.Value[i].IsError)
+                        throw new RequestFailedException(response.Value[i]);
+                    SetEtagByResponse(response.Value[i], i, batchedEntities);
+                }
+            }
+            return values;
         }
 
         protected virtual async Task<IEnumerable<TEntity>> ExecuteBatchWithRetryAsync<TEntity>(
@@ -289,6 +437,32 @@ namespace Niobium.Database.StorageTable
             CancellationToken cancellationToken = default)
             where TEntity : ITableEntity
         {
+            List<List<TableTransactionAction>> batchOperationGroups = BuildBatchGroups(entities, createOperation);
+
+            TableClient table = await GetTableAsync(permission, cancellationToken: cancellationToken);
+            List<Response> result = [];
+            foreach (List<TableTransactionAction> batchOperations in batchOperationGroups)
+            {
+                if (batchOperations.Count > 0)
+                {
+                    Response<IReadOnlyList<Response>> response = await table.SubmitTransactionAsync(batchOperations, cancellationToken: cancellationToken);
+
+                    List<ITableEntity> batchedEntities = [.. batchOperations.Select(o => o.Entity)];
+                    for (int i = 0; i < response.Value.Count; i++)
+                    {
+                        SetEtagByResponse(response.Value[i], i, batchedEntities);
+                    }
+
+                    result.AddRange(response.Value);
+                }
+            }
+
+            return result;
+        }
+
+        private static List<List<TableTransactionAction>> BuildBatchGroups<TEntity>(IEnumerable<TEntity> entities,
+            Func<TEntity, TableTransactionAction> createOperation) where TEntity : ITableEntity
+        {
             List<List<TableTransactionAction>> batchOperationGroups = [];
             IEnumerable<IGrouping<string, TEntity>> groups = entities.GroupBy(r => r.PartitionKey);
             foreach (IGrouping<string, TEntity> group in groups)
@@ -313,25 +487,7 @@ namespace Niobium.Database.StorageTable
                 }
             }
 
-            TableClient table = await GetTableAsync(permission, cancellationToken: cancellationToken);
-            List<Response> result = [];
-            foreach (List<TableTransactionAction> batchOperations in batchOperationGroups)
-            {
-                if (batchOperations.Count > 0)
-                {
-                    Response<IReadOnlyList<Response>> response = await table.SubmitTransactionAsync(batchOperations, cancellationToken: cancellationToken);
-
-                    List<ITableEntity> batchedEntities = [.. batchOperations.Select(o => o.Entity)];
-                    for (int i = 0; i < response.Value.Count; i++)
-                    {
-                        SetEtagByResponse(response.Value[i], i, batchedEntities);
-                    }
-
-                    result.AddRange(response.Value);
-                }
-            }
-
-            return result;
+            return batchOperationGroups;
         }
 
         protected virtual int? FigureMaxQueryPageSize(int limitRequested)
@@ -347,7 +503,10 @@ namespace Niobium.Database.StorageTable
             }
 
             TableServiceClient serviceClient = await clientFactory.CreateClientAsync([permission], TableName, partition: partition, cancellationToken: cancellationToken);
-            return serviceClient.GetTableClient(TableName);
+            TableClient table = serviceClient.GetTableClient(TableName);
+            if (clientFactory.ReportSemanticFailures && clientFactory.GuaranteesSingleAttemptWrites && permission != DatabasePermissions.Query)
+                singleAttemptClients.GetValue(table, static _ => new SingleAttemptClient());
+            return table;
         }
 
         private static List<EntityDictionary> ToTableEntities(IEnumerable<T> entities, bool preconditionCheck)

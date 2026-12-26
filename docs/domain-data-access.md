@@ -149,3 +149,15 @@ matching framework source. Exercise domain decisions with repository fakes, then
 use real adapter tests for ETags, mapping, missing data and partial-write behavior.
 A framework source change does not alter an already published package. Plan package
 release and consumer rollout explicitly; do not silently substitute ProjectReferences.
+
+### Typed repository failures
+Use the shared provider-neutral `RepositoryFailureException.Kind` and
+`WriteOutcome` only from a verified adapter configured for that contract.
+A failure kind describes what the adapter knows, while write evidence describes
+the **entire** requested mutation. `PossiblyCommitted` includes partial success
+and ambiguous submission; it is not proof of failure or permission to retry.
+Do not classify arbitrary nested SDK/HTTP failures as definitive rejection.
+StorageTable opts in via `ReportSemanticFailures` (default off), switches
+mutation requests to single-attempt conditional writes, and retains existing read
+retry policy. Adopt with explicit recovery/fencing tests and preserve native
+errors for restricted diagnostics during transitional legacy operation.
