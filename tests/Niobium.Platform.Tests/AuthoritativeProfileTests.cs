@@ -238,7 +238,26 @@ public sealed class AuthoritativeProfileTests
             Assert.IsNull(failure.InnerException);
             Assert.IsFalse(failure.Message.Contains("synthetic-provider-detail", StringComparison.Ordinal));
         }
-        Assert.AreEqual(4, handler.Requests);
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.Redirect, HttpStatusCode.NotModified, (HttpStatusCode)700 })
+        {
+            handler.Response = () => Json(status, """{"private":"synthetic-provider-detail"}""");
+            Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.MergeAsync(tenant, subject, value));
+            Assert.AreEqual(InternalError.BadGateway, failure.ErrorCode);
+            Assert.IsNull(failure.InnerException);
+        }
+        Assert.AreEqual(7, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task OrdinaryMergeRejectsAmbiguousSerializedFieldsWithoutSending()
+    {
+        FixtureHandler handler = new() { Response = () => new(HttpStatusCode.OK) };
+        AmbiguousMergeFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() =>
+            legacy.MergeAsync(tenant, subject, new AmbiguousProfile { PartitionKey = tenant, RowKey = subject }));
+        Assert.AreEqual(InternalError.BadRequest, failure.ErrorCode);
+        Assert.IsNull(failure.InnerException);
+        Assert.AreEqual(0, handler.Requests);
     }
 
     [TestMethod]
@@ -527,6 +546,39 @@ public sealed class AuthoritativeProfileTests
         {
             httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
             return Task.FromResult<HttpClient?>(httpClient);
+        }
+    }
+
+    private sealed class AmbiguousMergeFixture(FixtureHandler handler, ProfileOptions options)
+        : GenericProfileService<AmbiguousProfile>(new FixtureFactory(handler), Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<GenericProfileService<AmbiguousProfile>>.Instance)
+    {
+        protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
+            return Task.FromResult<HttpClient?>(httpClient);
+        }
+    }
+
+    [JsonConverter(typeof(AmbiguousProfileConverter))]
+    private sealed class AmbiguousProfile : IProfile
+    {
+        public Guid PartitionKey { get; set; }
+        public Guid RowKey { get; set; }
+        public DateTimeOffset? Timestamp { get; set; }
+        public string? ETag { get; set; }
+    }
+
+    private sealed class AmbiguousProfileConverter : JsonConverter<AmbiguousProfile>
+    {
+        public override AmbiguousProfile Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => throw new NotSupportedException();
+        public override void Write(Utf8JsonWriter writer, AmbiguousProfile value, JsonSerializerOptions options)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("Name", "fixture");
+            writer.WriteString("name", "fixture");
+            writer.WriteEndObject();
         }
     }
 

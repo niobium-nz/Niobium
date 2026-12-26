@@ -58,8 +58,7 @@ namespace Niobium.Profile
                     throw new JsonException();
                 return body.Deserialize<T>(authoritativeJson);
             }
-            catch (Exception error) when (error is JsonException or HttpRequestException or IOException or NotSupportedException
-                || error is OperationCanceledException && !cancellationToken.Value.IsCancellationRequested)
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.Value.IsCancellationRequested)
             {
                 // The Profile body or native exception may contain private business values.
                 logger.LogWarning("The Profile response could not be read.");
@@ -75,13 +74,30 @@ namespace Niobium.Profile
             if (httpClient == null)
                 return;
 
-            string json = JsonMarshaller.Marshall(profile);
+            string json;
+            try
+            {
+                json = JsonMarshaller.Marshall(profile);
+                using JsonDocument payload = JsonDocument.Parse(json);
+                if (!HasUniqueProfileFields(payload.RootElement))
+                    throw new JsonException();
+            }
+            catch (Exception error) when (error is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                throw new ApplicationException(InternalError.BadRequest, "Invalid Profile merge payload.");
+            }
             using StringContent content = new(json, Encoding.UTF8, "application/json");
             try
             {
                 using HttpResponseMessage response = await httpClient.PutAsync($"{ProfileEndpoint}/{tenant}/{user}", content, cancellationToken: cancellationToken.Value);
                 if (!response.IsSuccessStatusCode)
-                    throw new ApplicationException((int)response.StatusCode, "The Profile merge was not accepted.");
+                {
+                    int status = (int)response.StatusCode;
+                    // Never turn an unsuccessful upstream merge into a public redirect,
+                    // informational response, or unrecognized protocol status.
+                    throw new ApplicationException(status is >= 400 and <= 599 ? status : InternalError.BadGateway,
+                        "The Profile merge was not accepted.");
+                }
             }
             catch (Exception error) when (error is HttpRequestException or IOException
                 || error is OperationCanceledException && !cancellationToken.Value.IsCancellationRequested)

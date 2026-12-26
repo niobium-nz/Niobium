@@ -73,7 +73,9 @@ field names are unique (ordinal-ignore-case), including unknown fields and route
 metadata. An ambiguous response is invalid, even if values are identical. An authority's
 fresh, explicitly marked `409 Niobium-Profile: ambiguous` also maps to InvalidResponse;
 it is never a missing profile. Ordinary convenience retrieval rejects ambiguous JSON,
-and Merge surfaces explicit unsuccessful status instead of treating it as success.
+and Merge validates unique logical fields in its existing serialized payload before
+sending. Merge surfaces explicit HTTP error-class status instead of treating it as
+success; unexpected non-error-class responses become a sanitized BadGateway.
 The durable Profile authority owns preservation of existing row spelling and ETag
 concurrency. No method silently migrates historical fields or endorses retry of an uncertain write. A conflict is not proof of which caller created the profile; read back
 exact identity and registration details. An uncertain mutation, including a lost response
