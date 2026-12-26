@@ -45,3 +45,52 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+### Authoritative Profile operations
+
+Use `IAuthoritativeProfileService<T>` for fresh, authority-bound reads and
+conditional first creation. The dedicated container-owned transport disables redirects, cookies, ambient
+credentials and application retry handlers for this capability; generic/client-
+factory overrides cannot select its transport. normal `IProfileService<T>` read/merge
+remains available. A read returns Found with an exact application/subject-bound
+profile, Missing only on the Profile authority's explicitly marked absence,
+or a distinct access/rejected/invalid-response/unavailable outcome. Both read and create use no-cache/no-store requests; a positively aged
+response or a missing response no-store policy cannot establish authoritative
+presence/absence. The deployed Identity Profile endpoint already emits this
+policy and the explicit missing marker. A finite deadline
+(ProfileOptions.AuthoritativeTimeout, at most thirty seconds) covers
+credential acquisition, request headers and bounded response reads. Creation sends the authority-defined
+registration payload with If-None-Match: * and recognizes only the explicit Created receipt or observed precondition
+conflict. A conflict is not proof of which caller created the profile; read back
+exact identity and registration details. An uncertain mutation, including a lost response
+or post-submission cancellation, must be reconciled using the authoritative read,
+never an unconditional overwrite. Validate and authorize the product-specific
+registration in the owning domain; this capability does not enroll users or
+assign entitlements.
+
+The existing legacy Profile DI registration does not construct the dedicated
+transport. In Blazor WebAssembly the explicit authoritative capability uses a
+dedicated browser Fetch handler and requires the host to supply supported browser
+request-option and streaming setters. For example, a Blazor app with the
+existing `Microsoft.AspNetCore.Components.WebAssembly.Http` extensions can set:
+
+```csharp
+using Microsoft.AspNetCore.Components.WebAssembly.Http;
+
+services.AddProfile(options =>
+{
+    // Set ProfileServiceHost and any existing application-specific options.
+    options.SetBrowserAuthoritativeRequestOption =
+        (request, name, value) => request.SetBrowserRequestOption(name, value);
+    options.SetBrowserAuthoritativeResponseStreaming =
+        (request, enabled) => request.SetBrowserResponseStreamingEnabled(enabled);
+});
+```
+
+The shared capability supplies the fixed Fetch security options
+redirect=error, cache=no-store, credentials=omit and response streaming enabled.
+If either browser interop setter is absent, authoritative calls return
+Unavailable before authenticating or sending a request. They never fall back to
+the legacy browser client; ordinary read/merge remain available. Validate the
+actual browser transport and CORS response header exposure against a synthetic
+TEST Profile authority before adopting browser authoritative operations.

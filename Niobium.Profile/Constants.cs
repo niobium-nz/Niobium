@@ -1,4 +1,4 @@
-﻿namespace Niobium.Profile
+namespace Niobium.Profile
 {
     public abstract class Constants : Identity.Constants
     {

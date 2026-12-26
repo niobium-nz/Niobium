@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Niobium.Profile;
@@ -6,14 +6,18 @@ using System.Net.Http.Headers;
 
 namespace Niobium.Platform.Profile
 {
-    internal sealed class ClientTokenProfileService<T>(
-        IHttpContextAccessor httpContextAccessor,
-        IHttpClientFactory httpClientFactory,
-        IOptions<ProfileOptions> options,
-        ILogger<GenericProfileService<T>> logger)
-            : GenericProfileService<T>(httpClientFactory, options, logger), IProfileService<T>
-            where T : class, IProfile
+    internal class ClientTokenProfileService<T> : GenericProfileService<T> where T : class, IProfile
     {
+        private readonly IHttpContextAccessor httpContextAccessor;
+
+        public ClientTokenProfileService(IHttpContextAccessor httpContextAccessor, IHttpClientFactory httpClientFactory,
+            IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger)
+            : base(httpClientFactory, options, logger) => this.httpContextAccessor = httpContextAccessor;
+
+        protected ClientTokenProfileService(IHttpContextAccessor httpContextAccessor, IHttpClientFactory httpClientFactory,
+            IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger, AuthoritativeProfileTransport transport)
+            : base(httpClientFactory, options, logger, transport) => this.httpContextAccessor = httpContextAccessor;
+
         protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
         {
             if (httpContextAccessor.HttpContext == null)
@@ -30,4 +34,9 @@ namespace Niobium.Platform.Profile
             return Task.FromResult<HttpClient?>(httpClient);
         }
     }
+
+    internal sealed class AuthoritativeClientTokenProfileService<T>(IHttpContextAccessor httpContextAccessor,
+        IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger,
+        AuthoritativeProfileTransport transport) : ClientTokenProfileService<T>(httpContextAccessor, httpClientFactory, options, logger, transport)
+        where T : class, IProfile;
 }
