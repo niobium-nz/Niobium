@@ -62,3 +62,28 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+### Provider-neutral failure outcomes (opt-in)
+Configure `StorageTableOptions.ReportSemanticFailures = true` only after the
+consumer adopts the shared `RepositoryFailureException`. Existing
+`IRepository<T>` signatures and default legacy behavior remain unchanged.
+The adapter reports a typed failure kind with whole-operation write evidence:
+`NotCommitted` only for pre-submission failure or verified rejection of the
+first single-attempt write; `PossiblyCommitted` also covers a preceding
+successful batch, cancellation/lost response after submission, unknown replay
+history and malformed receipts. Read errors have `NotApplicable`; read
+cancellation remains cancellation. Mutation cancellation is an outcome exception
+with the original cancellation retained internally. Do not infer retry safety
+from the kind alone. Reconcile potentially committed work before retry or
+release of a durable business fence.
+
+Opted-in built-in mutation clients disable SDK retries; read clients retain the
+configured retry policy. Existing create/replace/version conditions and
+partition transaction batches remain; success-if-missing deletion in opted-in
+mode uses individual conditional deletes, rather than treating a rejected
+multi-row transaction as successful. The overall delete can therefore be
+partially committed. A custom factory must not claim single-attempt writes
+unless it guarantees the actual mutation request is not retried; otherwise
+submitted failure remains uncertain. Native details are restricted diagnostics,
+not business decisions or public responses. Test the exact adapter and migrate
+each consumer before enabling the option.
