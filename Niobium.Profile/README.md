@@ -45,3 +45,19 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+### Authoritative Profile operations
+
+Use `IAuthoritativeProfileService<T>` for fresh, authority-bound reads and
+conditional first creation. The named client disables redirects, cookies and
+resilience retries for this capability; normal `IProfileService<T>` read/merge
+remains available. A read returns Found with an exact application/subject-bound
+profile, Missing only on the Profile authority's explicitly marked absence,
+or a distinct access/rejected/invalid-response/unavailable outcome. Both read
+and create use no-store requests. Creation sends the authority-defined
+registration payload with If-None-Match: * and recognizes only the explicit
+Created or conflict receipt. An uncertain mutation, including a lost response
+or post-submission cancellation, must be reconciled using the authoritative read,
+never an unconditional overwrite. Validate and authorize the product-specific
+registration in the owning domain; this capability does not enroll users or
+assign entitlements.

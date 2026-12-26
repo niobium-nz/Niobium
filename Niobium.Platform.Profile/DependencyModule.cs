@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Niobium.Profile;
 
 namespace Niobium.Platform.Profile
@@ -17,11 +18,15 @@ namespace Niobium.Platform.Profile
 
             if (useServicePrincipalAuthentication)
             {
+                builder.Services.AddSingleton(sp => new ProfileWorkloadTokenSource(
+                    sp.GetRequiredService<IOptions<ProfileOptions>>().Value));
                 builder.Services.AddTransient(typeof(IProfileService<>), typeof(ServicePrincipalProfileService<>));
+                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(ServicePrincipalProfileService<>));
             }
             else
             {
                 builder.Services.AddTransient(typeof(IProfileService<>), typeof(ClientTokenProfileService<>));
+                builder.Services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(ClientTokenProfileService<>));
             }
         }
     }

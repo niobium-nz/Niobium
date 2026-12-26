@@ -1,4 +1,4 @@
-﻿namespace Niobium.Profile
+namespace Niobium.Profile
 {
     public class ProfileOptions
     {
@@ -7,6 +7,9 @@
         public required string ProfileServiceEndpoint { get; set; } = Constants.DefaultProfileEndpoint;
 
         public string? ProfileAppID { get; set; }
+
+        /// <summary>Optional workload identity explicitly selected by the host.</summary>
+        public string? WorkloadIdentityClientId { get; set; }
 
         public bool TestMode { get; set; }
 

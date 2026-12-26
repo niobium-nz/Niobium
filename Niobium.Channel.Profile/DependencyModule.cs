@@ -14,6 +14,7 @@ namespace Niobium.Channel.Profile
 
             Niobium.Profile.DependencyModule.AddProfile(services, options, testMode);
             services.AddTransient(typeof(IProfileService<>), typeof(ChannelProfileService<>));
+            services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(ChannelProfileService<>));
             return services;
         }
     }
