@@ -26,7 +26,7 @@ public static class EntitlementProvisioningRegistration
             throw new ArgumentException("An explicit, unique, canonical managed role allowlist is required.", nameof(managedRoles));
         if (!services.TryBeginModuleRegistration<Registration>())
             throw new InvalidOperationException("The entitlement provisioning authority is already configured.");
-        services.AddSingleton(new EntitlementProvisioningRoleSet(roles));
+        services.AddSingleton(sp => new EntitlementProvisioningRoleSet(roles, sp.GetRequiredService<IOptions<IdentityServiceOptions>>()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpContextAccessor();
         services.AddTransient<IEntitlementProvisioningActorSource, HttpEntitlementProvisioningActorSource>();
@@ -35,10 +35,32 @@ public static class EntitlementProvisioningRegistration
     }
 }
 
-internal sealed class EntitlementProvisioningRoleSet(IEnumerable<string> roles)
+internal sealed class EntitlementProvisioningRoleSet
 {
-    private readonly FrozenSet<string> allowed = roles.ToFrozenSet(StringComparer.Ordinal);
-    internal bool Allows(string role) => IsCanonical(role) && allowed.Contains(role);
+    private readonly FrozenSet<string> allowed;
+    private readonly IOptions<IdentityServiceOptions> identity;
+
+    internal EntitlementProvisioningRoleSet(IEnumerable<string> roles, IOptions<IdentityServiceOptions> identity)
+    {
+        allowed = roles.ToFrozenSet(StringComparer.Ordinal);
+        this.identity = identity;
+        string? defaultRole = identity.Value.DefaultRole?.Trim();
+        if (String.IsNullOrWhiteSpace(defaultRole) || allowed.Any(role => IsDefault(role, defaultRole)))
+            throw new InvalidOperationException("The unconditional default role cannot be managed by provisioning.");
+    }
+
+    internal bool Allows(string role)
+    {
+        string? defaultRole = identity.Value.DefaultRole?.Trim();
+        // Recheck mutable host configuration instead of reporting a successful revoke of
+        // the role the existing token issuer always adds independently of the Role table.
+        return IsCanonical(role) && allowed.Contains(role) && !String.IsNullOrWhiteSpace(defaultRole)
+            && !IsDefault(role, defaultRole);
+    }
+
+    private static bool IsDefault(string role, string defaultRole)
+        => String.Equals(role, defaultRole, StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsCanonical(string? role) => role is { Length: > 0 and <= 80 }
         && role.All(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '_' or '-');
 }

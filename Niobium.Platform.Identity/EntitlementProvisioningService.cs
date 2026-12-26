@@ -11,11 +11,6 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
     IEntitlementProvisioningPolicy policy, EntitlementProvisioningRoleSet managedRoles,
     IRepository<Role> roles, IRepository<RoleProvisioningOperation> operations, TimeProvider clock) : IEntitlementProvisioningService
 {
-    private const int Pending = 0;
-    private const int Applied = 1;
-    private const int NoChange = 2;
-    private const int Conflict = 3;
-
     public async Task<EntitlementProvisioningResult> ReadAsync(EntitlementProvisioningTarget target,
         CancellationToken cancellationToken = default)
     {
@@ -61,7 +56,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
                     Actor = actor,
                     Subject = change.Target.Subject,
                     Role = change.Target.Role,
-                    ActionCode = (int)change.Action,
+                    Action = change.Action,
                     ExpectedVersion = change.ExpectedVersion,
                     Created = clock.GetUtcNow(),
                 };
@@ -87,7 +82,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
                 return Uncertain(change);
             if (!Matches(operation, change, actor))
                 return new(EntitlementProvisioningOutcome.Conflict, change.OperationId);
-            if (operation.ReceiptCode != Pending)
+            if (operation.ReceiptState != RoleProvisioningReceiptState.Pending)
                 return Receipt(operation);
 
             Role? current = await ReadRoleAsync(change.Target, cancellationToken);
@@ -95,24 +90,24 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             bool desired = change.Action == EntitlementProvisioningAction.Grant;
 
             if (current?.LastProvisioningOperation == change.OperationId)
-                return assigned == desired ? await CompleteAsync(operation, Applied, current.ETag, cancellationToken) : Uncertain(change);
+                return assigned == desired ? await CompleteAsync(operation, RoleProvisioningReceiptState.Applied, current.ETag, cancellationToken) : Uncertain(change);
 
             // Do not overwrite the last mutation's only role-row proof before its receipt is
             // durable. Independent source writers are not an alternative authority for this path.
             if (current?.LastProvisioningOperation is Guid previous)
             {
                 RoleProvisioningOperation? earlier = await ReadOperationAsync(change.Target.Application, previous, cancellationToken);
-                if (earlier == null || earlier.Subject != change.Target.Subject || earlier.ReceiptCode != Applied
+                if (earlier == null || earlier.Subject != change.Target.Subject || earlier.ReceiptState != RoleProvisioningReceiptState.Applied
                     || !String.Equals(earlier.ResultVersion, current.ETag, StringComparison.Ordinal))
                     return Uncertain(change);
             }
 
             if (!String.Equals(current?.ETag, change.ExpectedVersion, StringComparison.Ordinal))
                 return preparedHere
-                    ? await CompleteAsync(operation, Conflict, null, cancellationToken)
+                    ? await CompleteAsync(operation, RoleProvisioningReceiptState.Conflict, null, cancellationToken)
                     : Uncertain(change);
             if (assigned == desired)
-                return await CompleteAsync(operation, NoChange, current?.ETag, cancellationToken);
+                return await CompleteAsync(operation, RoleProvisioningReceiptState.NoChange, current?.ETag, cancellationToken);
 
             // Recheck owning policy immediately before the conditional change, not merely at
             // page load or by reading a long-lived administrator claim.
@@ -142,7 +137,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             Role? verified = await ReadRoleAsync(change.Target, cancellationToken);
             if (verified?.LastProvisioningOperation != change.OperationId || HasRole(verified, change.Target.Role) != desired)
                 return Uncertain(change);
-            return await CompleteAsync(operation, Applied, verified.ETag, cancellationToken);
+            return await CompleteAsync(operation, RoleProvisioningReceiptState.Applied, verified.ETag, cancellationToken);
         }
         catch (OperationCanceledException) when (intentWritten)
         {
@@ -168,11 +163,11 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             RoleProvisioningOperation? pending = await ReadOperationAsync(target.Application, operationId, cancellationToken);
             if (pending == null || pending.Subject != target.Subject || !String.Equals(pending.Role, target.Role, StringComparison.Ordinal))
                 return new(EntitlementProvisioningOutcome.Denied);
-            if (pending.ReceiptCode != Pending)
+            if (pending.ReceiptState != RoleProvisioningReceiptState.Pending)
                 return Receipt(pending);
 
             Role? current = await ReadRoleAsync(target, cancellationToken);
-            bool desired = pending.ActionCode == (int)EntitlementProvisioningAction.Grant;
+            bool desired = pending.Action == EntitlementProvisioningAction.Grant;
             if (current?.LastProvisioningOperation != operationId || HasRole(current, target.Role) != desired)
                 return new(EntitlementProvisioningOutcome.Uncertain, operationId);
 
@@ -181,7 +176,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             access = await AuthorizeAsync(target, EntitlementProvisioningAction.Reconcile, cancellationToken);
             if (access.Actor?.Subject != reconciler)
                 return new(EntitlementProvisioningOutcome.Uncertain, operationId);
-            return await CompleteAsync(pending, Applied, current.ETag, cancellationToken, reconciler);
+            return await CompleteAsync(pending, RoleProvisioningReceiptState.Applied, current.ETag, cancellationToken, reconciler);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -239,7 +234,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
         if (operation != null && (operation.Application != application || operation.OperationId != id || String.IsNullOrEmpty(operation.ETag)
             || operation.ETag == "*" || operation.Actor == Guid.Empty || operation.Subject == Guid.Empty
             || operation.Actor == operation.Subject || !EntitlementProvisioningRoleSet.IsCanonical(operation.Role)
-            || operation.ActionCode is not ((int)EntitlementProvisioningAction.Grant or (int)EntitlementProvisioningAction.Revoke)
+            || operation.Action is not (EntitlementProvisioningAction.Grant or EntitlementProvisioningAction.Revoke)
             || operation.ExpectedVersion is { Length: 0 or > 1024 } or "*" || !operation.Created.HasValue
             || !ValidReceipt(operation)))
             throw new InvalidOperationException("The authority returned an invalid provisioning operation.");
@@ -249,23 +244,23 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
     private static bool ValidReceipt(RoleProvisioningOperation operation)
     {
         bool repair = operation.ReconciledBy.HasValue || operation.ReconciledAt.HasValue;
-        if (repair && (operation.ReceiptCode != Applied || !operation.ReconciledBy.HasValue || !operation.ReconciledAt.HasValue
+        if (repair && (operation.ReceiptState != RoleProvisioningReceiptState.Applied || !operation.ReconciledBy.HasValue || !operation.ReconciledAt.HasValue
             || operation.ReconciledBy == Guid.Empty || operation.ReconciledBy == operation.Subject))
             return false;
-        return operation.ReceiptCode switch
+        return operation.ReceiptState switch
         {
-            Pending => !operation.CompletedAt.HasValue && operation.ResultVersion == null,
-            Applied => operation.CompletedAt.HasValue && !String.IsNullOrEmpty(operation.ResultVersion) && operation.ResultVersion != "*",
-            NoChange => operation.CompletedAt.HasValue && operation.ResultVersion is not ("" or "*"),
-            Conflict => operation.CompletedAt.HasValue && operation.ResultVersion == null,
+            RoleProvisioningReceiptState.Pending => !operation.CompletedAt.HasValue && operation.ResultVersion == null,
+            RoleProvisioningReceiptState.Applied => operation.CompletedAt.HasValue && !String.IsNullOrEmpty(operation.ResultVersion) && operation.ResultVersion != "*",
+            RoleProvisioningReceiptState.NoChange => operation.CompletedAt.HasValue && operation.ResultVersion is not ("" or "*"),
+            RoleProvisioningReceiptState.Conflict => operation.CompletedAt.HasValue && operation.ResultVersion == null,
             _ => false,
         };
     }
 
-    private async Task<EntitlementProvisioningResult> CompleteAsync(RoleProvisioningOperation operation, int code,
+    private async Task<EntitlementProvisioningResult> CompleteAsync(RoleProvisioningOperation operation, RoleProvisioningReceiptState state,
         string? version, CancellationToken cancellationToken, Guid? reconciler = null)
     {
-        operation.ReceiptCode = code;
+        operation.ReceiptState = state;
         operation.ResultVersion = version;
         operation.CompletedAt = clock.GetUtcNow();
         if (reconciler.HasValue)
@@ -282,7 +277,7 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
             // Confirmation requires actual persisted receipt, not a successful in-memory edit.
         }
         RoleProvisioningOperation? stored = await ReadOperationAsync(operation.Application, operation.OperationId, cancellationToken);
-        return stored != null && stored.ReceiptCode == code && SameIntent(stored, operation)
+        return stored != null && stored.ReceiptState == state && SameIntent(stored, operation)
             && String.Equals(stored.ResultVersion, version, StringComparison.Ordinal)
             ? Receipt(stored) : new(EntitlementProvisioningOutcome.Uncertain, operation.OperationId);
     }
@@ -294,22 +289,22 @@ internal sealed class EntitlementProvisioningService(IEntitlementProvisioningAct
         => operation.Application == change.Target.Application && operation.OperationId == change.OperationId
             && operation.Actor == actor && operation.Subject == change.Target.Subject
             && String.Equals(operation.Role, change.Target.Role, StringComparison.Ordinal)
-            && operation.ActionCode == (int)change.Action
+            && operation.Action == change.Action
             && String.Equals(operation.ExpectedVersion, change.ExpectedVersion, StringComparison.Ordinal);
 
     private static bool SameIntent(RoleProvisioningOperation one, RoleProvisioningOperation two)
         => one.Application == two.Application && one.OperationId == two.OperationId && one.Actor == two.Actor
             && one.Subject == two.Subject && String.Equals(one.Role, two.Role, StringComparison.Ordinal)
-            && one.ActionCode == two.ActionCode && String.Equals(one.ExpectedVersion, two.ExpectedVersion, StringComparison.Ordinal);
+            && one.Action == two.Action && String.Equals(one.ExpectedVersion, two.ExpectedVersion, StringComparison.Ordinal);
 
     private static EntitlementProvisioningResult Receipt(RoleProvisioningOperation operation)
-        => operation.ReceiptCode switch
+        => operation.ReceiptState switch
         {
-            Applied => new(EntitlementProvisioningOutcome.Applied, operation.OperationId,
-                operation.ActionCode == (int)EntitlementProvisioningAction.Grant, operation.ResultVersion),
-            NoChange => new(EntitlementProvisioningOutcome.AlreadyInState, operation.OperationId,
-                operation.ActionCode == (int)EntitlementProvisioningAction.Grant, operation.ResultVersion),
-            Conflict => new(EntitlementProvisioningOutcome.Conflict, operation.OperationId),
+            RoleProvisioningReceiptState.Applied => new(EntitlementProvisioningOutcome.Applied, operation.OperationId,
+                operation.Action == EntitlementProvisioningAction.Grant, operation.ResultVersion),
+            RoleProvisioningReceiptState.NoChange => new(EntitlementProvisioningOutcome.AlreadyInState, operation.OperationId,
+                operation.Action == EntitlementProvisioningAction.Grant, operation.ResultVersion),
+            RoleProvisioningReceiptState.Conflict => new(EntitlementProvisioningOutcome.Conflict, operation.OperationId),
             _ => new(EntitlementProvisioningOutcome.Uncertain, operation.OperationId),
         };
 

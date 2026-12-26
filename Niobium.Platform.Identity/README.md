@@ -57,7 +57,9 @@ checks the authenticated operator's **current** administrative authority for the
 exact application, subject, role and operation, and the existing target's active
 membership. The service independently parses the current application access
 bearer using the existing authority, checks its exact application resource
-and same group, and refuses self-assignment, unknown roles and missing policy.
+and same group, and refuses self-assignment, unknown roles and missing policy. The unconditional
+Identity default role is not a stored assignment and cannot be managed, including
+if configuration later overlaps the allowlist.
 Expose only through an explicitly protected server-side operator experience
 with appropriate request protection and approval. Never accept an actor from
 request JSON, or infer admin rights from email or ordinary sign-in.

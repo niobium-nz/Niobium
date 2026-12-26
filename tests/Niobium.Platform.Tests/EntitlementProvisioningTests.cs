@@ -187,7 +187,6 @@ public sealed class EntitlementProvisioningTests
     [TestMethod]
     public async Task FreshSharedExchangeReflectsGrantAndRevokeWithoutMergingExistingTokenLifetimes()
     {
-        Fixture fixture = new();
         using RSA rsa = RSA.Create(2048);
         IdentityServiceOptions config = new()
         {
@@ -200,6 +199,7 @@ public sealed class EntitlementProvisioningTests
             AccessTokenAudience = "https://service.fixture.invalid",
         };
         var options = Options.Create(config);
+        Fixture fixture = new(options);
         PrincipalParser parser = new(options);
         AccessTokenMiddleware middleware = new(new Lazy<IRepository<Role>>(() => fixture.Roles),
             new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [new FixtureDescriptor()]),
@@ -241,6 +241,15 @@ public sealed class EntitlementProvisioningTests
         Assert.IsFalse(fresh.IsInRole(RoleName));
         Assert.IsNull(fresh.FindFirst("NB-0://fixture/ops"));
         Assert.IsTrue((await parser.ParseAsync(previouslyIssued)).IsInRole(RoleName));
+
+        // Default-role inclusion is independent of stored membership and cannot be
+        // managed by this capability, even if configuration changes after registration.
+        config.DefaultRole = RoleName.ToLowerInvariant();
+        EntitlementProvisioningResult cannotRevoke = await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Revoke, fixture.Roles.Single().ETag));
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, cannotRevoke.Outcome);
+        Assert.IsTrue((await parser.ParseAsync(await Exchange())).IsInRole(config.DefaultRole));
+        Assert.AreEqual(2, fixture.Roles.Writes);
     }
 
     [TestMethod]
@@ -301,6 +310,16 @@ public sealed class EntitlementProvisioningTests
         Assert.ThrowsExactly<InvalidOperationException>(() => provider.GetRequiredService<IEntitlementProvisioningService>());
     }
 
+    [TestMethod]
+    public void InitialDefaultRoleOverlapIsRejectedByActualConfiguredServiceCollection()
+    {
+        ServiceCollection services = new();
+        services.AddSingleton<IOptions<IdentityServiceOptions>>(Options.Create(new IdentityServiceOptions { DefaultRole = RoleName.ToLowerInvariant() }));
+        services.AddEntitlementProvisioning([RoleName]);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.ThrowsExactly<InvalidOperationException>(() => provider.GetRequiredService<EntitlementProvisioningRoleSet>());
+    }
+
     private sealed class Fixture
     {
         public ActorSource Source { get; } = new();
@@ -310,7 +329,9 @@ public sealed class EntitlementProvisioningTests
         public FixtureRepository<RoleProvisioningOperation> Operations { get; } = new(CloneOperation,
             row => (row.Application.ToString("D"), row.OperationId.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
         public EntitlementProvisioningService Service { get; }
-        public Fixture() => Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName]), Roles, Operations, TimeProvider.System);
+        public Fixture(IOptions<IdentityServiceOptions>? identity = null)
+            => Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName],
+                identity ?? Options.Create(new IdentityServiceOptions())), Roles, Operations, TimeProvider.System);
     }
 
     private sealed class FixtureDescriptor : IEntitlementDescriptor

@@ -1,4 +1,14 @@
+using Niobium.Identity;
+
 namespace Niobium.Platform.Identity;
+
+internal enum RoleProvisioningReceiptState
+{
+    Pending = 0,
+    Applied = 1,
+    NoChange = 2,
+    Conflict = 3,
+}
 
 /// <summary>
 /// Private intent and receipt. One create-only operation ID per application; finalization is
@@ -22,6 +32,18 @@ internal sealed class RoleProvisioningOperation : ITrackable
     public string? ExpectedVersion { get; set; }
     // Stored values are private stable integers, independent of public enum ordinal changes.
     public int ReceiptCode { get; set; }
+
+    // Internal typed business accessors do not participate in the public storage mapping.
+    internal EntitlementProvisioningAction Action
+    {
+        get => (EntitlementProvisioningAction)ActionCode;
+        set => ActionCode = (int)value;
+    }
+    internal RoleProvisioningReceiptState ReceiptState
+    {
+        get => (RoleProvisioningReceiptState)ReceiptCode;
+        set => ReceiptCode = (int)value;
+    }
     public string? ResultVersion { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public Guid? ReconciledBy { get; set; }
