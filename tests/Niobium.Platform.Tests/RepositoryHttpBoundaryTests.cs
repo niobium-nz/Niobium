@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -34,15 +35,31 @@ public sealed class RepositoryHttpBoundaryTests
         ErrorHandlingMiddleware middleware = new(logger);
         using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
         DefaultHttpContext context = CreateContext(services);
-        context.Response.StatusCode = 200;
-        context.Response.ContentLength = 123;
-        context.Response.Headers["Retry-After"] = "2";
-        context.Response.Headers["WWW-Authenticate"] = "Bearer realm=synthetic";
-        await middleware.InvokeAsync(context, _ => Task.FromException(Failure(kind, outcome)));
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Access-Control-Allow-Origin"] = "https://outer.example.invalid";
+        await middleware.InvokeAsync(context, async ctx =>
+        {
+            ctx.Response.StatusCode = 201;
+            ctx.Response.ContentLength = 123;
+            ctx.Response.Headers["Retry-After"] = "2";
+            ctx.Response.Headers["WWW-Authenticate"] = "Bearer realm=synthetic";
+            ctx.Response.Headers["Location"] = "/private/" + PrivateDetail;
+            ctx.Response.Headers["ETag"] = "\"" + PrivateDetail + "\"";
+            ctx.Response.Headers["Set-Cookie"] = "synthetic=" + PrivateDetail;
+            ctx.Response.Headers["Content-Encoding"] = "gzip";
+            ctx.Response.Headers["X-Entity-Id"] = PrivateDetail;
+            ctx.Response.Headers["X-Content-Type-Options"] = PrivateDetail;
+            await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(PrivateDetail));
+            throw Failure(kind, outcome);
+        });
 
         await AssertUnavailable(context);
         Assert.IsFalse(context.Response.Headers.ContainsKey("Retry-After"));
         Assert.IsFalse(context.Response.Headers.ContainsKey("WWW-Authenticate"));
+        foreach (string stale in new[] { "Location", "ETag", "Set-Cookie", "Content-Encoding", "X-Entity-Id" })
+            Assert.IsFalse(context.Response.Headers.ContainsKey(stale), stale);
+        Assert.AreEqual("nosniff", context.Response.Headers["X-Content-Type-Options"].ToString());
+        Assert.AreEqual("https://outer.example.invalid", context.Response.Headers["Access-Control-Allow-Origin"].ToString());
         Assert.AreEqual(1, logger.Entries.Count);
         Assert.IsNull(logger.Entries[0].Exception);
         StringAssert.Contains(logger.Entries[0].Message, kind.ToString());
@@ -83,6 +100,53 @@ public sealed class RepositoryHttpBoundaryTests
     }
 
     [TestMethod]
+    public async Task DownstreamNonSeekableBufferCannotReceiveAppendedErrorJson()
+    {
+        CaptureLogger logger = new();
+        ErrorHandlingMiddleware middleware = new(logger);
+        using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+        DefaultHttpContext context = CreateContext(services);
+        using NonSeekableBuffer buffer = new();
+        byte[] buffered = Encoding.UTF8.GetBytes(PrivateDetail);
+        RepositoryFailureException propagated = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() =>
+            middleware.InvokeAsync(context, async ctx =>
+            {
+                ctx.Response.Body = buffer;
+                await buffer.WriteAsync(buffered);
+                throw Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted);
+            }));
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, propagated.WriteOutcome);
+        Assert.IsNull(propagated.InnerException);
+        CollectionAssert.AreEqual(buffered, buffer.ToArray());
+        Assert.AreEqual(1, logger.Entries.Count);
+        Assert.IsNull(logger.Entries[0].Exception);
+    }
+
+    [TestMethod]
+    public async Task PendingPipeWriterBytesCannotBeCombinedWithErrorJson()
+    {
+        CaptureLogger logger = new();
+        ErrorHandlingMiddleware middleware = new(logger);
+        using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+        DefaultHttpContext context = CreateContext(services);
+        byte[] buffered = Encoding.UTF8.GetBytes(PrivateDetail);
+        RepositoryFailureException propagated = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() =>
+            middleware.InvokeAsync(context, ctx =>
+            {
+                buffered.AsSpan().CopyTo(ctx.Response.BodyWriter.GetSpan(buffered.Length));
+                ctx.Response.BodyWriter.Advance(buffered.Length);
+                return Task.FromException(Failure(RepositoryFailureKind.Unknown, RepositoryWriteOutcome.PossiblyCommitted));
+            }));
+        Assert.AreEqual(RepositoryWriteOutcome.PossiblyCommitted, propagated.WriteOutcome);
+        Assert.IsNull(propagated.InnerException);
+        Assert.AreEqual(0L, context.Response.Body.Length);
+        Assert.AreEqual((long)buffered.Length, context.Response.BodyWriter.UnflushedBytes);
+        Assert.AreEqual(1, logger.Entries.Count);
+        Assert.IsNull(logger.Entries[0].Exception);
+        await context.Response.BodyWriter.CompleteAsync();
+    }
+
+    [TestMethod]
     public async Task ExistingDomainTranslatedErrorKeepsItsStatusAndContract()
     {
         using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
@@ -110,8 +174,30 @@ public sealed class RepositoryHttpBoundaryTests
         });
         builder.AddPlatform();
         await using WebApplication app = builder.Build();
+        app.Use(async (ctx, next) =>
+        {
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.OnStarting(() =>
+            {
+                ctx.Response.Headers["X-Frame-Options"] = "DENY";
+                return Task.CompletedTask;
+            });
+            await next(ctx);
+        });
         app.UsePlatform();
-        app.MapGet("/fixture-failure", (HttpContext _) => Task.FromException(Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable)));
+        app.MapGet("/fixture-failure", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers["Location"] = "/private/" + PrivateDetail;
+            ctx.Response.OnStarting(() =>
+            {
+                ctx.Response.StatusCode = 201;
+                ctx.Response.Headers["Location"] = "/late/" + PrivateDetail;
+                ctx.Response.Headers["Set-Cookie"] = "synthetic=" + PrivateDetail;
+                ctx.Response.Headers["X-Content-Type-Options"] = PrivateDetail;
+                return Task.CompletedTask;
+            });
+            return Task.FromException(Failure(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable));
+        });
         await app.StartAsync();
         try
         {
@@ -120,6 +206,10 @@ public sealed class RepositoryHttpBoundaryTests
             using HttpResponseMessage response = await client.GetAsync("/fixture-failure");
             Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            Assert.IsNull(response.Headers.Location);
+            Assert.IsFalse(response.Headers.Contains("Set-Cookie"));
+            Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.AreEqual("DENY", response.Headers.GetValues("X-Frame-Options").Single());
             string body = await response.Content.ReadAsStringAsync();
             Assert.IsFalse(body.Contains(PrivateDetail, StringComparison.Ordinal));
             using JsonDocument payload = JsonDocument.Parse(body);
@@ -179,6 +269,12 @@ public sealed class RepositoryHttpBoundaryTests
         Assert.IsFalse(payload.GetRawText().Contains("PossiblyCommitted", StringComparison.Ordinal));
     }
 
+    private sealed class NonSeekableBuffer : MemoryStream
+    {
+        public override bool CanSeek => false;
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
     private sealed class StartedResponseFeature : HttpResponseFeature
     {
         public override bool HasStarted => true;
@@ -199,7 +295,7 @@ public sealed class RepositoryHttpBoundaryTests
         public override string FunctionId => "synthetic-function";
         public override TraceContext TraceContext => throw new NotSupportedException();
         public override BindingContext BindingContext => throw new NotSupportedException();
-        public override RetryContext RetryContext => throw new NotSupportedException();
+        public override Microsoft.Azure.Functions.Worker.RetryContext RetryContext => throw new NotSupportedException();
         public override IServiceProvider InstanceServices { get; set; } = services;
         public override FunctionDefinition FunctionDefinition => throw new NotSupportedException();
         public override IDictionary<object, object> Items { get; set; } = new Dictionary<object, object>();

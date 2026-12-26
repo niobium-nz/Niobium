@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
+using System.IO.Pipelines;
 using System.Net;
 using System.Text.Json;
 
@@ -9,9 +12,32 @@ namespace Niobium.Platform
     {
         private const string responseContentType = "application/json";
         private static readonly JsonSerializerOptions serializationOptions = new(JsonSerializerDefaults.Web);
+        // Preserve a trusted outer host's established policy, not entity metadata or
+        // arbitrary headers prepared in the failed downstream operation.
+        private static readonly string[] outerPolicyHeaders =
+        [
+            "Strict-Transport-Security", "Content-Security-Policy", "Content-Security-Policy-Report-Only",
+            "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy",
+            "Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy",
+            "Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "Access-Control-Allow-Methods",
+            "Access-Control-Allow-Headers", "Access-Control-Expose-Headers", "Access-Control-Max-Age", "Vary",
+        ];
 
         public async Task InvokeAsync(HttpContext context, RequestDelegate next)
         {
+            RepositoryErrorResponse response = new(context);
+            if (!context.Response.HasStarted)
+            {
+                // OnStarting is LIFO: sanitize again after downstream callbacks, while
+                // previously registered trusted outer host callbacks may apply their policy.
+                context.Response.OnStarting(static state =>
+                {
+                    var error = (RepositoryErrorResponse)state;
+                    if (error.Prepared)
+                        error.SetFixedHeaders();
+                    return Task.CompletedTask;
+                }, response);
+            }
             try
             {
                 await next(context);
@@ -31,14 +57,10 @@ namespace Niobium.Platform
                     throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
                 }
 
-                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                context.Response.ContentLength = null;
-                context.Response.Headers.CacheControl = "no-store";
-                context.Response.Headers.Pragma = "no-cache";
-                context.Response.Headers.Remove("Retry-After");
-                context.Response.Headers.Remove("WWW-Authenticate");
                 try
                 {
+                    if (!response.TryPrepare())
+                        throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
                     await context.Response.WriteAsJsonAsync(new GenericErrorPayload
                     {
                         Code = StatusCodes.Status503ServiceUnavailable,
@@ -70,6 +92,82 @@ namespace Niobium.Platform
                     };
                 await context.Response.WriteAsJsonAsync(payload, serializationOptions, responseContentType, context.RequestAborted);
                 logger.LogError(ex, $"Error handling request: {ex.Message} {ex.InternalMessage}", payload);
+            }
+        }
+
+        private sealed class RepositoryErrorResponse
+        {
+            private readonly HttpContext context;
+            private readonly Stream entryBody;
+            private readonly IHttpResponseBodyFeature? entryBodyFeature;
+            private readonly KeyValuePair<string, StringValues>[] initialPolicy;
+
+            public RepositoryErrorResponse(HttpContext context)
+            {
+                this.context = context;
+                entryBody = context.Response.Body;
+                entryBodyFeature = context.Features.Get<IHttpResponseBodyFeature>();
+                initialPolicy = outerPolicyHeaders
+                    .Where(context.Response.Headers.ContainsKey)
+                    .Select(name => new KeyValuePair<string, StringValues>(name, new StringValues(context.Response.Headers[name].ToArray())))
+                    .ToArray();
+            }
+
+            public bool Prepared { get; private set; }
+
+            public bool TryPrepare()
+            {
+                HttpResponse response = context.Response;
+                Stream currentBody = response.Body;
+                // Standard non-seekable server responses have no committed body while
+                // HasStarted is false. A buffer installed by downstream code must instead
+                // allow a reset: appending to an opaque, non-seekable replacement is unsafe.
+                try
+                {
+                    if (!ReferenceEquals(currentBody, entryBody) && !currentBody.CanSeek)
+                        return false;
+                    // A BodyWriter can have unsent data despite HasStarted being false.
+                    // Clearing a Stream alone cannot remove pending PipeWriter bytes.
+                    if (!IsEmpty(response.BodyWriter))
+                        return false;
+                    if (entryBodyFeature is not null && !ReferenceEquals(entryBodyFeature, context.Features.Get<IHttpResponseBodyFeature>())
+                        && !IsEmpty(entryBodyFeature.Writer))
+                        return false;
+                    if (!ReferenceEquals(currentBody, entryBody) && entryBody.CanSeek)
+                    {
+                        entryBody.SetLength(0);
+                        entryBody.Position = 0;
+                    }
+                    response.Clear();
+                    if (currentBody.CanSeek)
+                        currentBody.Position = 0;
+                    Prepared = true;
+                    SetFixedHeaders();
+                    return true;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException)
+                {
+                    // A response that cannot actually be cleared must not receive appended JSON.
+                    Prepared = false;
+                    return false;
+                }
+            }
+
+            private static bool IsEmpty(PipeWriter writer) => writer.CanGetUnflushedBytes && writer.UnflushedBytes == 0;
+
+            public void SetFixedHeaders()
+            {
+                HttpResponse response = context.Response;
+                response.Headers.Clear();
+                foreach ((string name, StringValues value) in initialPolicy)
+                    response.Headers[name] = value;
+                response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                if (context.Features.Get<IHttpResponseFeature>() is { } feature)
+                    feature.ReasonPhrase = null;
+                response.ContentLength = null;
+                response.ContentType = responseContentType;
+                response.Headers.CacheControl = "no-store";
+                response.Headers.Pragma = "no-cache";
             }
         }
     }
