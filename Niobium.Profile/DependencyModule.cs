@@ -35,6 +35,9 @@ namespace Niobium.Profile
                 httpClientBuilder.AddStandardResilienceHandler();
             }
 
+            services.AddSingleton(sp => new AuthoritativeProfileTransport(
+                sp.GetRequiredService<IOptions<ProfileOptions>>().Value));
+
             return services;
         }
     }

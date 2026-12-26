@@ -58,3 +58,15 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+Service-principal Profile authentication is scoped to the configured container's
+immutable service host, resource and credential instance. Azure's credential
+owns token caching; no process-static token or lock is shared among authorities.
+Set `ProfileOptions.WorkloadIdentityClientId` explicitly when the host uses a
+specific workload identity. An explicit client ID selects that identity for both
+managed and federated workload authentication and excludes unrelated environment,
+developer and interactive credential fallbacks. Otherwise the existing
+DefaultAzureCredential selection applies. Rebuild the service container for authority changes. A
+consumer may inject the shared `IAuthoritativeProfileService<T>` for fresh reads
+and conditional first creation; no separate HTTP stack or raw credential is
+needed. Existing ordinary profile operations retain their legacy behavior.

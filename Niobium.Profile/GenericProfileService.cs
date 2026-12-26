@@ -1,17 +1,34 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text;
 
 namespace Niobium.Profile
 {
-    public abstract class GenericProfileService<T>(
-        IHttpClientFactory httpClientFactory,
-        IOptions<ProfileOptions> options,
-        ILogger<GenericProfileService<T>> logger)
-        : IProfileService<T> where T : class, IProfile
+    public abstract class GenericProfileService<T> : IProfileService<T>, IAuthoritativeProfileService<T> where T : class, IProfile
     {
+        private readonly IHttpClientFactory httpClientFactory;
+        private readonly IOptions<ProfileOptions> options;
+        private readonly ILogger<GenericProfileService<T>> logger;
+        private readonly AuthoritativeProfileTransport? authoritativeTransport;
         private T? profile;
+
+        // Preserve the existing constructor for legacy subclasses and compiled consumers.
+        protected GenericProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+            ILogger<GenericProfileService<T>> logger) : this(httpClientFactory, options, logger, null)
+        { }
+
+        protected GenericProfileService(IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+            ILogger<GenericProfileService<T>> logger, AuthoritativeProfileTransport? authoritativeTransport)
+        {
+            this.httpClientFactory = httpClientFactory;
+            this.options = options;
+            this.logger = logger;
+            this.authoritativeTransport = authoritativeTransport;
+        }
 
         public virtual string ProfileEndpoint => options.Value.ProfileServiceEndpoint;
 
@@ -71,6 +88,224 @@ namespace Niobium.Profile
 
             this.profile = default;
         }
+
+        private const int MaximumProfileBytes = 1024 * 1024;
+        private static readonly JsonSerializerOptions authoritativeJson = new(JsonSerializerDefaults.Web);
+
+        public async Task<ProfileReadResult<T>> ReadAuthoritativeAsync(Guid tenant, Guid user,
+            CancellationToken cancellationToken = default)
+        {
+            if (tenant == Guid.Empty || user == Guid.Empty)
+                return new(ProfileOutcome.Rejected);
+            if (authoritativeTransport?.IsAvailable != true)
+                return new(ProfileOutcome.Unavailable);
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
+            try
+            {
+                string endpoint = ProfileEndpoint;
+                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, deadline);
+                if (client == null)
+                    return new(ProfileOutcome.AccessDenied);
+                using HttpRequestMessage request = Request(HttpMethod.Get, endpoint, tenant, user);
+                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                if (result.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound
+                    && (result.Headers.CacheControl?.NoStore != true || result.Headers.Age is { } age && age > TimeSpan.Zero))
+                    return new(ProfileOutcome.Unavailable);
+                if (result.StatusCode == HttpStatusCode.NotFound)
+                {
+                    bool marked = result.Headers.TryGetValues("Niobium-Profile", out var markers)
+                        && markers.SequenceEqual(["missing"], StringComparer.Ordinal);
+                    return new(marked ? ProfileOutcome.Missing : ProfileOutcome.Unavailable);
+                }
+                if (result.StatusCode != HttpStatusCode.OK)
+                    return new(ReadFailure(result.StatusCode));
+                byte[]? body = await ReadBoundedJsonAsync(result.Content, deadline.Token);
+                if (body == null)
+                    return new(ProfileOutcome.InvalidResponse);
+                using JsonDocument document = JsonDocument.Parse(body);
+                if (document.RootElement.ValueKind != JsonValueKind.Object
+                    || !MatchesIdentity(document.RootElement, "partitionKey", tenant)
+                    || !MatchesIdentity(document.RootElement, "rowKey", user))
+                    return new(ProfileOutcome.InvalidResponse);
+                T? profile = document.RootElement.Deserialize<T>(authoritativeJson);
+                return profile != null && profile.PartitionKey == tenant && profile.RowKey == user
+                    ? new(ProfileOutcome.Found, profile) : new(ProfileOutcome.InvalidResponse);
+            }
+            catch (JsonException)
+            {
+                return new(ProfileOutcome.InvalidResponse);
+            }
+            catch (ApplicationException error) when (error.ErrorCode is InternalError.AuthenticationRequired or InternalError.Forbidden)
+            {
+                return new(ProfileOutcome.AccessDenied);
+            }
+            catch (Exception error) when (IsDependencyFailure(error, cancellationToken))
+            {
+                return new(ProfileOutcome.Unavailable);
+            }
+        }
+
+        public async Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user,
+            TRegistration registration, CancellationToken cancellationToken = default) where TRegistration : class
+        {
+            if (tenant == Guid.Empty || user == Guid.Empty || registration == null
+                || registration is IProfile profile && (profile.PartitionKey != tenant || profile.RowKey != user))
+                return ProfileOutcome.Rejected;
+            if (authoritativeTransport?.IsAvailable != true)
+                return ProfileOutcome.Unavailable;
+            using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
+            bool submitted = false;
+            try
+            {
+                string endpoint = ProfileEndpoint;
+                using HttpClient? client = await GetAuthoritativeClientAsync(endpoint, deadline);
+                if (client == null)
+                    return ProfileOutcome.AccessDenied;
+                byte[] body = JsonSerializer.SerializeToUtf8Bytes(registration, authoritativeJson);
+                if (body.Length > MaximumProfileBytes)
+                    return ProfileOutcome.Rejected;
+                using JsonDocument payload = JsonDocument.Parse(body);
+                if (payload.RootElement.ValueKind != JsonValueKind.Object
+                    || !MatchesIdentity(payload.RootElement, "partitionKey", tenant, required: false)
+                    || !MatchesIdentity(payload.RootElement, "rowKey", user, required: false))
+                    return ProfileOutcome.Rejected;
+                using HttpRequestMessage request = Request(HttpMethod.Put, endpoint, tenant, user);
+                request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
+                request.Content = new ByteArrayContent(body);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                deadline.Token.ThrowIfCancellationRequested();
+                submitted = true;
+                using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                return result.StatusCode switch
+                {
+                    HttpStatusCode.Created => ProfileOutcome.Created,
+                    HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict => ProfileOutcome.Conflict,
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => ProfileOutcome.AccessDenied,
+                    HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnprocessableEntity => ProfileOutcome.Rejected,
+                    // Unexpected success, redirect, timeout, or upstream failure is not a create receipt.
+                    _ => ProfileOutcome.Uncertain,
+                };
+            }
+            catch (JsonException) when (!submitted)
+            {
+                return ProfileOutcome.Rejected;
+            }
+            catch (ApplicationException error) when (!submitted && error.ErrorCode is InternalError.AuthenticationRequired or InternalError.Forbidden)
+            {
+                return ProfileOutcome.AccessDenied;
+            }
+            catch (Exception error) when (IsDependencyFailure(error, cancellationToken)
+                || submitted && error is OperationCanceledException)
+            {
+                return submitted ? ProfileOutcome.Uncertain : ProfileOutcome.Unavailable;
+            }
+        }
+
+        private async Task<HttpClient?> GetAuthoritativeClientAsync(string endpoint, CancellationTokenSource deadline)
+        {
+            HttpClient client = authoritativeTransport!.CreateClient();
+            deadline.CancelAfter(client.Timeout);
+            CancellationToken cancellationToken = deadline.Token;
+            try
+            {
+                // The dedicated client is authority-bound before selecting credentials; an endpoint
+                // cannot be an absolute URI, a network-path reference, or carry query/fragment.
+                if (client.BaseAddress is not { Scheme: "https", AbsolutePath: "/", UserInfo: "", Query: "", Fragment: "" }
+                    || !Uri.TryCreate(Options.Value.ProfileServiceHost, UriKind.Absolute, out Uri? configured)
+                    || client.BaseAddress != configured
+                    || !ValidEndpoint(endpoint))
+                    throw new InvalidOperationException("Invalid authoritative profile endpoint.");
+                HttpClient? authenticated = await ConfigureHttpClientAsync(client, cancellationToken);
+                if (authenticated != client)
+                {
+                    authenticated?.Dispose();
+                    client.Dispose();
+                    return null;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (client.BaseAddress != configured)
+                    throw new InvalidOperationException("The configured Profile authority changed.");
+                return client;
+            }
+            catch
+            {
+                client.Dispose();
+                throw;
+            }
+        }
+
+        private static bool ValidEndpoint(string endpoint)
+            => endpoint.StartsWith('/') && !endpoint.StartsWith("//", StringComparison.Ordinal)
+                && endpoint.Length > 1 && !endpoint.EndsWith('/')
+                && !endpoint.Contains('\\') && !endpoint.Contains('?') && !endpoint.Contains('#')
+                && !endpoint.Split('/').Any(segment => segment is "." or ".." || segment.Contains('%') || segment.Any(Char.IsControl));
+
+        private HttpRequestMessage Request(HttpMethod method, string endpoint, Guid tenant, Guid user)
+        {
+            Uri relative = new($"{endpoint}/{tenant:D}/{user:D}", UriKind.Relative);
+            HttpRequestMessage request = new(method, relative);
+            try
+            {
+                authoritativeTransport!.ConfigureRequest(request);
+                if (request.Method != method || request.RequestUri != relative || request.Content != null || request.Headers.Any())
+                    throw new InvalidOperationException("The browser Profile setter must configure request options only.");
+                request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true, NoCache = true };
+                return request;
+            }
+            catch
+            {
+                request.Dispose();
+                throw;
+            }
+        }
+
+        private static bool MatchesIdentity(JsonElement profile, string name, Guid expected, bool required = true)
+        {
+            int count = 0;
+            foreach (JsonProperty property in profile.EnumerateObject())
+            {
+                if (!property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (property.Value.ValueKind != JsonValueKind.String || !property.Value.TryGetGuid(out Guid actual) || actual != expected)
+                    return false;
+                count++;
+            }
+            return count == 1 || (!required && count == 0);
+        }
+
+        private static async Task<byte[]?> ReadBoundedJsonAsync(HttpContent content, CancellationToken cancellationToken)
+        {
+            string? media = content.Headers.ContentType?.MediaType;
+            if (media == null || !(media.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+                || media.StartsWith("application/", StringComparison.OrdinalIgnoreCase) && media.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
+                || content.Headers.ContentLength > MaximumProfileBytes)
+                return null;
+            await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+            using MemoryStream copy = new();
+            byte[] buffer = new byte[8192];
+            while (true)
+            {
+                int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, MaximumProfileBytes + 1 - copy.Length)), cancellationToken);
+                if (read == 0)
+                    return copy.ToArray();
+                if (copy.Length + read > MaximumProfileBytes)
+                    return null;
+                copy.Write(buffer, 0, read);
+            }
+        }
+
+        private static ProfileOutcome ReadFailure(HttpStatusCode status) => status switch
+        {
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => ProfileOutcome.AccessDenied,
+            HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => ProfileOutcome.Rejected,
+            _ => ProfileOutcome.Unavailable,
+        };
+
+        private static bool IsDependencyFailure(Exception error, CancellationToken cancellationToken)
+            => error is HttpRequestException or IOException or TimeoutException or ApplicationException
+                || error is OperationCanceledException && !cancellationToken.IsCancellationRequested;
 
         protected virtual async Task<HttpClient?> GetHttpClientAsync(CancellationToken cancellationToken)
         {

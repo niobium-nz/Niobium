@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Niobium.Identity;
 using Niobium.Profile;
@@ -6,14 +6,22 @@ using System.Net.Http.Headers;
 
 namespace Niobium.Channel.Profile
 {
-    public class ChannelProfileService<T>(
-        IAuthenticator authenticator,
-        IHttpClientFactory httpClientFactory,
-        IOptions<ProfileOptions> options,
-        ILogger<GenericProfileService<T>> logger)
-        : GenericProfileService<T>(httpClientFactory, options, logger), IProfileService<T>
-            where T : class, IProfile
+    public class ChannelProfileService<T> : GenericProfileService<T> where T : class, IProfile
     {
+        private readonly IAuthenticator authenticator;
+
+        // Existing published/legacy constructor remains independent of server-only transport.
+        public ChannelProfileService(IAuthenticator authenticator, IHttpClientFactory httpClientFactory,
+            IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger)
+            : base(httpClientFactory, options, logger)
+            => this.authenticator = authenticator;
+
+        protected ChannelProfileService(IAuthenticator authenticator, IHttpClientFactory httpClientFactory,
+            IOptions<ProfileOptions> options, ILogger<GenericProfileService<T>> logger,
+            AuthoritativeProfileTransport authoritativeTransport)
+            : base(httpClientFactory, options, logger, authoritativeTransport)
+            => this.authenticator = authenticator;
+
         protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
         {
             bool authenticated = await authenticator.GetAuthenticateStatus(cancellationToken);
@@ -26,4 +34,11 @@ namespace Niobium.Channel.Profile
             return httpClient;
         }
     }
+
+    internal sealed class AuthoritativeChannelProfileService<T>(IAuthenticator authenticator,
+        IHttpClientFactory httpClientFactory, IOptions<ProfileOptions> options,
+        ILogger<GenericProfileService<T>> logger, AuthoritativeProfileTransport transport)
+        : ChannelProfileService<T>(authenticator, httpClientFactory, options, logger, transport)
+        where T : class, IProfile;
+
 }

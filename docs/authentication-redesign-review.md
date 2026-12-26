@@ -29,7 +29,7 @@ Identity owns the shared contract; consumers link to it rather than maintaining 
 | Public generic exchange is narrower than the target service OAuth server | Candidate allows one resource and public-client list, rejects scope and non-exchange grants | Implement Invoicing's scoped grants, authorization-code dispatch, static client policy, protected login and code redemption separately |
 | Existing callers depend on the legacy exchange | Identity and Invoicing use published 4.x packages | Release 5.0.0 as a complete dependency baseline. Adopt compatible published packages in the documented order. |
 
-GitHub tracks current-head CI, native review, and independent approval separately. The framework publication precedes consumer upgrades and TEST rollout.
+The historical PR recorded current-head CI, native review and independent approval separately. For current delivery follow the [agent-driven PR approval and release handoff](pr-approval-handoff.md). Framework publication precedes consumer upgrades and TEST rollout.
 
 ## Cross-repository acceptance map
 
