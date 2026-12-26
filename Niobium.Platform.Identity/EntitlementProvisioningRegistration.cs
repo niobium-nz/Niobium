@@ -29,6 +29,8 @@ public static class EntitlementProvisioningRegistration
         services.AddSingleton(sp => new EntitlementProvisioningRoleSet(roles, sp.GetRequiredService<IOptions<IdentityServiceOptions>>()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpContextAccessor();
+        services.AddDomain<RoleMembershipDomain, Role>();
+        services.AddDomain<RoleProvisioningIntentDomain, RoleProvisioningOperation>();
         services.AddTransient<IEntitlementProvisioningActorSource, HttpEntitlementProvisioningActorSource>();
         services.AddTransient<IEntitlementProvisioningService, EntitlementProvisioningService>();
         return services;

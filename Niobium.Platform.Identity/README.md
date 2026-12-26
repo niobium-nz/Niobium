@@ -64,7 +64,12 @@ Expose only through an explicitly protected server-side operator experience
 with appropriate request protection and approval. Never accept an actor from
 request JSON, or infer admin rights from email or ordinary sign-in.
 
-The existing private Role record remains the issuance authority. A fresh read
+The existing private Role record remains the issuance authority. The transient
+RoleMembershipDomain owns fresh keyed conditional membership transitions;
+RoleProvisioningIntentDomain owns private intent/receipt invariants and writes.
+The service coordinates those separate rich domains and their explicit fence,
+not repositories or raw persisted entities. Conditional merges inside the
+domains preserve unrelated/legacy fields. A fresh read
 returns membership and its opaque row version; absent row is null. Each change
 has a unique operation ID and exact expected version. The private
 RoleProvisioningOperation table durably records actor, target, intent and final

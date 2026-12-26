@@ -311,6 +311,32 @@ public sealed class EntitlementProvisioningTests
     }
 
     [TestMethod]
+    public async Task ExplicitRegistrationResolvesFreshRichDomainsAndDoesNotGrantWithoutActor()
+    {
+        Fixture fixture = new();
+        ServiceCollection services = new();
+        var options = Options.Create(new IdentityServiceOptions());
+        services.AddSingleton<IOptions<IdentityServiceOptions>>(options);
+        services.AddTransient<PrincipalParser>();
+        services.AddSingleton<IEntitlementProvisioningPolicy>(fixture.Policy);
+        services.AddSingleton<IRepository<Role>>(fixture.Roles);
+        services.AddSingleton<IRepository<RoleProvisioningOperation>>(fixture.Operations);
+        services.AddSingleton(new Lazy<IRepository<Role>>(() => fixture.Roles));
+        services.AddSingleton(new Lazy<IRepository<RoleProvisioningOperation>>(() => fixture.Operations));
+        services.AddEntitlementProvisioning([RoleName]);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IEntitlementProvisioningService service = provider.GetRequiredService<IEntitlementProvisioningService>();
+        var membership = provider.GetRequiredService<IDomainRepository<RoleMembershipDomain, Role>>();
+        Assert.AreNotSame(await membership.GetAsync(app.ToString("D"), subject.ToString("D"), forceLoad: true),
+            await membership.GetAsync(app.ToString("D"), subject.ToString("D"), forceLoad: true));
+        Assert.IsNotNull(provider.GetRequiredService<IDomainRepository<RoleProvisioningIntentDomain, RoleProvisioningOperation>>());
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Grant, null))).Outcome);
+        Assert.AreEqual(0, fixture.Roles.Writes);
+        Assert.AreEqual(0, fixture.Operations.Writes);
+    }
+
+    [TestMethod]
     public void InitialDefaultRoleOverlapIsRejectedByActualConfiguredServiceCollection()
     {
         ServiceCollection services = new();
@@ -330,8 +356,15 @@ public sealed class EntitlementProvisioningTests
             row => (row.Application.ToString("D"), row.OperationId.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
         public EntitlementProvisioningService Service { get; }
         public Fixture(IOptions<IdentityServiceOptions>? identity = null)
-            => Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName],
-                identity ?? Options.Create(new IdentityServiceOptions())), Roles, Operations, TimeProvider.System);
+        {
+            Lazy<IRepository<Role>> roleRepo = new(() => Roles);
+            Lazy<IRepository<RoleProvisioningOperation>> operationRepo = new(() => Operations);
+            GenericDomainRepository<RoleMembershipDomain, Role> roles = new(() => new RoleMembershipDomain(roleRepo, []), roleRepo);
+            GenericDomainRepository<RoleProvisioningIntentDomain, RoleProvisioningOperation> operations =
+                new(() => new RoleProvisioningIntentDomain(operationRepo, [], TimeProvider.System), operationRepo);
+            Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName],
+                identity ?? Options.Create(new IdentityServiceOptions())), roles, operations);
+        }
     }
 
     private sealed class FixtureDescriptor : IEntitlementDescriptor
