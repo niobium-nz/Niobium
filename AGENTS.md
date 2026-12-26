@@ -18,8 +18,11 @@ identity, grants, tenant boundaries or credential/client caches. Current behavio
 consumer-specific policy and recommended hardening must remain distinct.
 
 Follow the [PR approval and release handoff](docs/pr-approval-handoff.md) for
-owner-authorized implementation delivery. Native review and a separate genuine
-current-head approval are required; pending approval remains work in progress.
+owner-authorized implementation delivery. A separate independent review agent
+must review the exact head, record its model and reasoning effort, and submit a
+genuine current-head 5he11 approval only after the required checks and review
+concerns are satisfied. Automatic native Codex review is supplementary, not
+the required review executor. Pending approval remains work in progress.
 
 Read [rich domains and data access](docs/domain-data-access.md) before changing
 business abstractions, repositories, mapping or examples. It records the source

@@ -15,16 +15,28 @@ continues across resumed sessions; pending review is work in progress.
    creates the PR to obtain its complete CI evidence. The mandatory platform test
    step executes the whole platform test project, including identity regressions.
 3. Verify the author connection. For `niobium-nz` authorship, request `5he11` and
-   explicitly invoke the separate `pr_approver` agent. Requesting that GitHub
-   reviewer alone does not invoke an independent review. Supply the exact PR/head,
-   source baseline, tests, CI and native review evidence without directing a verdict.
-4. Monitor native automatic code/security review and all human comments on the
-   current head. Fix actionable findings and repeat affected tests and current-head
-   CI. Native findings review and a formal GitHub decision are separate steps.
-5. The independent approver verifies its authorized identity, reviews the actual
-   head and records its own decision only after required verification is complete.
-   The implementation agent must not self-approve. A valid existing current-head
-   approval is sufficient; do not require another approval merely to resume work.
+   explicitly invoke a genuinely independent `pr_approver` review agent. Requesting
+   that GitHub reviewer alone does not invoke an independent agent review. Use the
+   owner's selected review model and reasoning effort (record the actual selection
+   in the review evidence; do not claim a model or effort that was not used).
+   Provide the exact PR/head, source baseline, tests, and CI without steering
+   the verdict. The reviewer independently examines code, security, architecture,
+   compatibility, failure/recovery behavior and the evidence relevant to the change.
+4. Agent-driven review is the required review executor. Automatic native Codex
+   review, if present, is supplementary evidence and does not substitute for the
+   independent agent decision or impose an additional wait solely for its quota.
+   Review all actual findings and human comments, fix actionable concerns,
+   and repeat affected tests, exact-head CI and independent review after changes.
+   Required GitHub protection checks remain mandatory.
+5. The independent approver verifies its separate authorized `5he11` connection
+   and records its own genuine formal current-head approval only after required
+   verification is complete and its concerns are resolved. Record the actual
+   reviewer model, reasoning effort, exact commit and verification results in
+   the decision/handoff. The implementation agent must not self-approve, use
+   another account without authorization, or substitute an automatic review for
+   this decision. Honor a specific owner decision to approve personally.
+   A valid existing current-head approval is sufficient when still applicable;
+   do not require another approval merely to resume work.
 
 ## Merge, publication and adoption
 
