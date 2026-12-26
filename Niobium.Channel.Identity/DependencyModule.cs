@@ -56,7 +56,7 @@ namespace Niobium.Channel.Identity
             });
             if (!testMode)
             {
-                httpClientBuilder2.AddStandardResilienceHandler();
+                httpClientBuilder2.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
             }
 
             services.AddTransient<EmailLoginViewModel>();
