@@ -13,6 +13,7 @@ public sealed class BrowserProfileOptionIntegrationTests
         ProfileOptions options = new()
         {
             ProfileServiceHost = "https://profile.fixture.invalid",
+            ProfileServiceEndpoint = "/profile",
             SetBrowserAuthoritativeRequestOption = (request, name, value) => request.SetBrowserRequestOption(name, value),
             SetBrowserAuthoritativeResponseStreaming = (request, enabled) => request.SetBrowserResponseStreamingEnabled(enabled),
         };
