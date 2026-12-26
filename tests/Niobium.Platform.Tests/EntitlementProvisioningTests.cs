@@ -1,0 +1,404 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Niobium.Identity;
+using Niobium.Platform.Identity;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Niobium.Platform.Tests;
+
+[TestClass]
+public sealed class EntitlementProvisioningTests
+{
+    private const string RoleName = "FIXTURE.OPERATIONS.READ";
+    private const string OtherRole = "FIXTURE.NORMAL";
+    private static readonly Guid app = Guid.Parse("a9ec33e5-296a-4d35-a372-7b43ab9b9300");
+    private static readonly Guid admin = Guid.Parse("a322a822-88de-44ee-9f41-76315fc6aa19");
+    private static readonly Guid subject = Guid.Parse("a5271685-a465-4e3f-a93b-788873e3c387");
+    private static readonly EntitlementProvisioningTarget target = new(app, subject, RoleName);
+
+    [TestMethod]
+    public async Task GrantRevokeAndExactReplayPreserveOtherRolesAndAudit()
+    {
+        Fixture fixture = new();
+        fixture.Roles.Seed(new Role { Tenant = app, User = subject, Roles = OtherRole });
+        EntitlementProvisioningResult snapshot = await fixture.Service.ReadAsync(target);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Read, snapshot.Outcome);
+        Assert.AreEqual(false, snapshot.Assigned);
+
+        EntitlementProvisioningChange grant = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, snapshot.Version);
+        EntitlementProvisioningResult applied = await fixture.Service.ApplyAsync(grant);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, applied.Outcome);
+        Assert.AreEqual(true, applied.Assigned);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        EntitlementProvisioningResult replay = await fixture.Service.ApplyAsync(grant);
+        Assert.AreEqual(applied, replay);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Role row = fixture.Roles.Single();
+        CollectionAssert.AreEquivalent(new[] { OtherRole, RoleName }, row.GetRoles().ToArray());
+        RoleProvisioningOperation audit = fixture.Operations.Single();
+        Assert.AreEqual(admin, audit.Actor);
+        Assert.AreEqual(subject, audit.Subject);
+        Assert.AreEqual(grant.OperationId, audit.OperationId);
+        Assert.IsNotNull(audit.CompletedAt);
+
+        EntitlementProvisioningChange revoke = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Revoke, applied.Version);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ApplyAsync(revoke)).Outcome);
+        CollectionAssert.AreEqual(new[] { OtherRole }, fixture.Roles.Single().GetRoles().ToArray());
+        Assert.AreEqual(2, fixture.Roles.Writes);
+        Assert.AreEqual(2, fixture.Operations.Count);
+        // A replay describes the old receipt and cannot grant again after revocation.
+        Assert.AreEqual(applied, await fixture.Service.ApplyAsync(grant));
+        Assert.IsFalse(fixture.Roles.Single().GetRoles().Contains(RoleName));
+        Assert.AreEqual(2, fixture.Roles.Writes);
+    }
+
+    [TestMethod]
+    public async Task UnknownRoleCrossApplicationSelfAndUnverifiedActorFailBeforeRepositoryWrites()
+    {
+        Fixture fixture = new();
+        EntitlementProvisioningChange New(EntitlementProvisioningTarget item)
+            => new(Guid.NewGuid(), item, EntitlementProvisioningAction.Grant, null);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(New(target with { Role = "UNMANAGED" }))).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(New(target with { Application = Guid.NewGuid() }))).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(New(target with { Subject = admin }))).Outcome);
+        fixture.Source.Actor = null;
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(New(target))).Outcome);
+        fixture.Source.Actor = new(app, admin);
+        fixture.Policy.Decision = EntitlementProvisioningDecision.Denied;
+        Assert.AreEqual(EntitlementProvisioningOutcome.Denied, (await fixture.Service.ApplyAsync(New(target))).Outcome);
+        Assert.AreEqual(0, fixture.Roles.Writes);
+        Assert.AreEqual(0, fixture.Operations.Writes);
+        Assert.AreEqual(0, fixture.Roles.Count);
+    }
+
+    [TestMethod]
+    public async Task SameOperationChangedIntentAndStaleVersionCannotGrantAgain()
+    {
+        Fixture fixture = new();
+        EntitlementProvisioningChange grant = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null);
+        EntitlementProvisioningResult applied = await fixture.Service.ApplyAsync(grant);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, applied.Outcome);
+        EntitlementProvisioningChange altered = grant with { Action = EntitlementProvisioningAction.Revoke };
+        Assert.AreEqual(EntitlementProvisioningOutcome.Conflict, (await fixture.Service.ApplyAsync(altered)).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Conflict, (await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target,
+            EntitlementProvisioningAction.Revoke, ExpectedVersion: null))).Outcome);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.IsTrue(fixture.Roles.Single().GetRoles().Contains(RoleName));
+    }
+
+    [TestMethod]
+    public async Task LostRoleResponseIsReconciledByExactMarkerWithoutSecondMutation()
+    {
+        Fixture fixture = new();
+        fixture.Roles.LoseNextWriteResponse = true;
+        EntitlementProvisioningChange change = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null);
+        EntitlementProvisioningResult applied = await fixture.Service.ApplyAsync(change);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, applied.Outcome);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.AreEqual(change.OperationId, fixture.Roles.Single().LastProvisioningOperation);
+        Assert.AreEqual(applied, await fixture.Service.ApplyAsync(change));
+        Assert.AreEqual(1, fixture.Roles.Writes);
+    }
+
+    [TestMethod]
+    public async Task PendingReceiptCannotBeOverwrittenByNewOperationUntilReconciled()
+    {
+        Fixture fixture = new();
+        fixture.Operations.FailNextUpdateBeforeWrite = true;
+        EntitlementProvisioningChange change = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Uncertain, (await fixture.Service.ApplyAsync(change)).Outcome);
+        Role row = fixture.Roles.Single();
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        EntitlementProvisioningChange revoke = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Revoke, row.ETag);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Uncertain, (await fixture.Service.ApplyAsync(revoke)).Outcome);
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ApplyAsync(change)).Outcome);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ApplyAsync(revoke)).Outcome);
+        Assert.AreEqual(2, fixture.Roles.Writes);
+        Assert.IsFalse(fixture.Roles.Single().GetRoles().Contains(RoleName));
+    }
+
+    [TestMethod]
+    public async Task ConditionalCompetingOperationsNeverOverwriteSameVersion()
+    {
+        Fixture fixture = new();
+        fixture.Roles.Seed(new Role { Tenant = app, User = subject, Roles = OtherRole });
+        string version = fixture.Roles.Single().ETag!;
+        EntitlementProvisioningChange first = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, version);
+        EntitlementProvisioningChange second = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, version);
+        EntitlementProvisioningResult[] results = await Task.WhenAll(fixture.Service.ApplyAsync(first), fixture.Service.ApplyAsync(second));
+        Assert.AreEqual(1, results.Count(r => r.Outcome == EntitlementProvisioningOutcome.Applied));
+        Assert.AreEqual(1, fixture.Roles.Writes);
+        Assert.AreEqual(1, fixture.Roles.Single().GetRoles().Count(r => r == RoleName));
+    }
+
+    [TestMethod]
+    public async Task PolicyIsRecheckedImmediatelyBeforeMutation()
+    {
+        Fixture fixture = new();
+        fixture.Policy.DenyAfterFirst = true;
+        EntitlementProvisioningResult result = await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null));
+        Assert.AreEqual(EntitlementProvisioningOutcome.Uncertain, result.Outcome);
+        Assert.AreEqual(0, fixture.Roles.Writes);
+        Assert.AreEqual(1, fixture.Operations.Count);
+        Assert.IsNull(fixture.Operations.Single().CompletedAt);
+    }
+
+    [TestMethod]
+    public async Task FreshSharedExchangeReflectsGrantAndRevokeWithoutMergingExistingTokenLifetimes()
+    {
+        Fixture fixture = new();
+        using RSA rsa = RSA.Create(2048);
+        IdentityServiceOptions config = new()
+        {
+            IDTokenPublicKey = rsa.ExportSubjectPublicKeyInfoPem(),
+            IDTokenIssuer = "https://identity.fixture.invalid",
+            IDTokenAudience = app.ToString("D"),
+            TokenExchangeClientIds = ["fixture-client"],
+            AccessTokenIssuer = "https://service.fixture.invalid",
+            AccessTokenSecret = new string('s', 64),
+            AccessTokenAudience = "https://service.fixture.invalid",
+        };
+        var options = Options.Create(config);
+        PrincipalParser parser = new(options);
+        AccessTokenMiddleware middleware = new(new Lazy<IRepository<Role>>(() => fixture.Roles),
+            new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [new FixtureDescriptor()]),
+            new BearerTokenBuilder(options), parser, options, new Lazy<IEnumerable<ITokenExchangeEligibility>>(() => []));
+        string assertion = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = config.IDTokenIssuer, Audience = app.ToString("D"), Expires = DateTime.UtcNow.AddMinutes(5),
+            Claims = new Dictionary<string, object> { [ClaimTypes.Sid] = subject.ToString("D"), [ClaimTypes.GroupSid] = app.ToString("D") },
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(rsa) { KeyId = "0" }, SecurityAlgorithms.RsaSha256),
+        });
+        async Task<string> Exchange()
+        {
+            using FormUrlEncodedContent form = new(TokenExchangeProtocol.CreateParameters("fixture-client", assertion, config.AccessTokenAudience));
+            using ServiceProvider services = new ServiceCollection().BuildServiceProvider();
+            DefaultHttpContext context = new() { RequestServices = services };
+            context.Request.Path = "/token";
+            context.Request.Method = "POST";
+            context.Request.ContentType = "application/x-www-form-urlencoded";
+            context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(await form.ReadAsStringAsync()));
+            context.Response.Body = new MemoryStream();
+            await middleware.InvokeAsync(context, _ => throw new InvalidOperationException("Synthetic exchange fell through."));
+            Assert.AreEqual(200, context.Response.StatusCode);
+            context.Response.Body.Position = 0;
+            return (await JsonSerializer.DeserializeAsync<TokenExchangeResponse>(context.Response.Body))!.AccessToken;
+        }
+
+        ClaimsPrincipal before = await parser.ParseAsync(await Exchange());
+        Assert.IsFalse(before.IsInRole(RoleName));
+        Assert.IsNull(before.FindFirst("NB-0://fixture/ops"));
+        EntitlementProvisioningResult grant = await fixture.Service.ApplyAsync(new(Guid.NewGuid(), target, EntitlementProvisioningAction.Grant, null));
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, grant.Outcome);
+        string previouslyIssued = await Exchange();
+        ClaimsPrincipal granted = await parser.ParseAsync(previouslyIssued);
+        Assert.IsTrue(granted.IsInRole(RoleName));
+        Assert.AreEqual("READ", granted.FindFirst("NB-0://fixture/ops")?.Value);
+        Assert.AreEqual(EntitlementProvisioningOutcome.Applied, (await fixture.Service.ApplyAsync(
+            new(Guid.NewGuid(), target, EntitlementProvisioningAction.Revoke, grant.Version))).Outcome);
+        ClaimsPrincipal fresh = await parser.ParseAsync(await Exchange());
+        Assert.IsFalse(fresh.IsInRole(RoleName));
+        Assert.IsNull(fresh.FindFirst("NB-0://fixture/ops"));
+        Assert.IsTrue((await parser.ParseAsync(previouslyIssued)).IsInRole(RoleName));
+    }
+
+    [TestMethod]
+    public async Task LostIntentAndNoChangeReceiptAreReconciledWithoutDuplicateMutation()
+    {
+        Fixture fixture = new();
+        fixture.Operations.LoseNextWriteResponse = true;
+        EntitlementProvisioningChange revokeAbsent = new(Guid.NewGuid(), target, EntitlementProvisioningAction.Revoke, null);
+        EntitlementProvisioningResult noChange = await fixture.Service.ApplyAsync(revokeAbsent);
+        Assert.AreEqual(EntitlementProvisioningOutcome.AlreadyInState, noChange.Outcome);
+        Assert.AreEqual(noChange, await fixture.Service.ApplyAsync(revokeAbsent));
+        Assert.AreEqual(0, fixture.Roles.Writes);
+        Assert.AreEqual(1, fixture.Operations.Count);
+    }
+
+    [TestMethod]
+    public async Task HostActorUsesValidatedApplicationAccessTokenNotSuppliedPrincipal()
+    {
+        IdentityServiceOptions options = new()
+        {
+            AccessTokenSecret = new string('s', 64),
+            AccessTokenIssuer = "fixture-issuer",
+            AccessTokenAudience = "fixture-client",
+            TokenExchangeResource = "https://fixture.invalid/api",
+        };
+        var wrapped = Options.Create(options);
+        BearerTokenBuilder signer = new(wrapped);
+        DefaultHttpContext context = new();
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Sid, admin.ToString()),
+            new Claim(ClaimTypes.GroupSid, app.ToString())], "fixture-claimed"));
+        HttpContextAccessor accessor = new() { HttpContext = context };
+        HttpEntitlementProvisioningActorSource source = new(accessor, new PrincipalParser(wrapped), wrapped);
+        Assert.IsNull(await source.GetAsync(default));
+
+        string token = await signer.BuildAsync(app, admin.ToString("D"),
+            [new(Niobium.Identity.Constants.ApplicationExchangeResourceClaim, options.TokenExchangeResource!)], options.AccessTokenAudience);
+        context.Request.Headers.Authorization = "Bearer " + token;
+        Assert.AreEqual(new EntitlementProvisioningActor(app, admin), await source.GetAsync(default));
+
+        string wrongResource = await signer.BuildAsync(app, admin.ToString("D"),
+            [new(Niobium.Identity.Constants.ApplicationExchangeResourceClaim, "https://other.fixture.invalid/api")], options.AccessTokenAudience);
+        context.Request.Headers.Authorization = "Bearer " + wrongResource;
+        Assert.IsNull(await source.GetAsync(default));
+        context.Request.Headers.Authorization = "Bearer synthetic-invalid";
+        Assert.IsNull(await source.GetAsync(default));
+    }
+
+    [TestMethod]
+    public void ProvisioningIsExplicitAndRequiresAnOwningPolicyAndManagedRoles()
+    {
+        ServiceCollection services = new();
+        Assert.IsFalse(services.Any(s => s.ServiceType == typeof(IEntitlementProvisioningService)));
+        Assert.ThrowsExactly<ArgumentException>(() => services.AddEntitlementProvisioning(["bad,role"]));
+        services.AddEntitlementProvisioning([RoleName]);
+        Assert.IsTrue(services.Any(s => s.ServiceType == typeof(IEntitlementProvisioningService)));
+        Assert.IsFalse(services.Any(s => s.ServiceType == typeof(IEntitlementProvisioningPolicy)));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.ThrowsExactly<InvalidOperationException>(() => provider.GetRequiredService<IEntitlementProvisioningService>());
+    }
+
+    private sealed class Fixture
+    {
+        public ActorSource Source { get; } = new();
+        public PolicyFixture Policy { get; } = new();
+        public FixtureRepository<Role> Roles { get; } = new(CloneRole,
+            row => (row.Tenant.ToString("D"), row.User.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
+        public FixtureRepository<RoleProvisioningOperation> Operations { get; } = new(CloneOperation,
+            row => (row.Application.ToString("D"), row.OperationId.ToString("D")), row => row.ETag, (row, etag) => row.ETag = etag);
+        public EntitlementProvisioningService Service { get; }
+        public Fixture() => Service = new(Source, Policy, new EntitlementProvisioningRoleSet([RoleName]), Roles, Operations, TimeProvider.System);
+    }
+
+    private sealed class FixtureDescriptor : IEntitlementDescriptor
+    {
+        public bool IsHighOverhead => false;
+        public bool CanDescribe(Guid tenant, Guid user, string role) => tenant == app && user == subject && role == RoleName;
+        public Task<IEnumerable<EntitlementDescription>> DescribeAsync(Guid tenant, Guid user, string role)
+            => Task.FromResult<IEnumerable<EntitlementDescription>>([new() { Type = ResourceType.Custom, Resource = "fixture/ops", Permission = "READ" }]);
+    }
+
+    private sealed class ActorSource : IEntitlementProvisioningActorSource
+    {
+        public EntitlementProvisioningActor? Actor { get; set; } = new(app, admin);
+        public Task<EntitlementProvisioningActor?> GetAsync(CancellationToken cancellationToken) => Task.FromResult(Actor);
+    }
+
+    private sealed class PolicyFixture : IEntitlementProvisioningPolicy
+    {
+        private int calls;
+        public bool DenyAfterFirst { get; set; }
+        public EntitlementProvisioningDecision Decision { get; set; } = EntitlementProvisioningDecision.Allowed;
+        public Task<EntitlementProvisioningDecision> AuthorizeAsync(EntitlementProvisioningActor actor,
+            EntitlementProvisioningTarget target, EntitlementProvisioningAction action, CancellationToken cancellationToken)
+            => Task.FromResult(DenyAfterFirst && Interlocked.Increment(ref calls) > 1 ? EntitlementProvisioningDecision.Denied : Decision);
+    }
+
+    private static Role CloneRole(Role row) => new()
+    {
+        Tenant = row.Tenant, User = row.User, Roles = row.Roles, ETag = row.ETag,
+        Created = row.Created, Timestamp = row.Timestamp, LastProvisioningOperation = row.LastProvisioningOperation,
+    };
+
+    private static RoleProvisioningOperation CloneOperation(RoleProvisioningOperation row) => new()
+    {
+        Application = row.Application, OperationId = row.OperationId, ETag = row.ETag,
+        Created = row.Created, Timestamp = row.Timestamp, Actor = row.Actor, Subject = row.Subject,
+        Role = row.Role, ActionCode = row.ActionCode, ExpectedVersion = row.ExpectedVersion,
+        ReceiptCode = row.ReceiptCode, ResultVersion = row.ResultVersion, CompletedAt = row.CompletedAt,
+    };
+
+    private sealed class FixtureRepository<T>(Func<T, T> clone, Func<T, (string, string)> key,
+        Func<T, string?> version, Action<T, string> setVersion) : IRepository<T> where T : class
+    {
+        private readonly Dictionary<(string, string), T> data = [];
+        private int revision;
+        public int Writes { get; private set; }
+        public int Count { get { lock (data) return data.Count; } }
+        public bool LoseNextWriteResponse { get; set; }
+        public bool FailNextUpdateBeforeWrite { get; set; }
+
+        public void Seed(T item)
+        {
+            lock (data)
+            {
+                T copy = clone(item);
+                setVersion(copy, "fixture-" + ++revision);
+                data.Add(key(copy), copy);
+            }
+        }
+
+        public T Single() { lock (data) return clone(data.Values.Single()); }
+
+        public async Task<T?> RetrieveAsync(string partitionKey, string rowKey, IList<string>? fields = null,
+            CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (data) return data.TryGetValue((partitionKey, rowKey), out T? value) ? clone(value) : null;
+        }
+
+        public Task<IEnumerable<T>> CreateAsync(IEnumerable<T> entities, bool replaceIfExist = false,
+            DateTimeOffset? expiry = null, CancellationToken cancellationToken = default)
+            => Write(entities, create: true, precondition: !replaceIfExist, cancellationToken);
+
+        public Task<IEnumerable<T>> UpdateAsync(IEnumerable<T> entities, bool preconditionCheck = true,
+            bool mergeIfExists = false, CancellationToken cancellationToken = default)
+            => Write(entities, create: false, precondition: preconditionCheck, cancellationToken);
+
+        private async Task<IEnumerable<T>> Write(IEnumerable<T> entities, bool create, bool precondition, CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (data)
+            {
+                if (!create && FailNextUpdateBeforeWrite)
+                {
+                    FailNextUpdateBeforeWrite = false;
+                    throw new InvalidOperationException("synthetic no receipt write");
+                }
+                List<T> stored = [];
+                foreach (T entity in entities)
+                {
+                    bool found = data.TryGetValue(key(entity), out T? existing);
+                    if (create && found && precondition || !create && (!found || precondition && version(existing!) != version(entity)))
+                        throw new InvalidOperationException("synthetic conditional rejection");
+                    T copy = clone(entity);
+                    setVersion(copy, "fixture-" + ++revision);
+                    data[key(entity)] = copy;
+                    Writes++;
+                    stored.Add(clone(copy));
+                }
+                if (LoseNextWriteResponse)
+                {
+                    LoseNextWriteResponse = false;
+                    throw new InvalidOperationException("synthetic lost committed receipt");
+                }
+                return stored;
+            }
+        }
+
+        public Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task DeleteAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool successIfNotExist = true, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<EntityBag<T>> GetAsync(int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<EntityBag<T>> GetAsync(string partitionKey, int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public IAsyncEnumerable<T> GetAsync(IList<string>? fields = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public IAsyncEnumerable<T> GetAsync(string partitionKey, IList<string>? fields = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+}

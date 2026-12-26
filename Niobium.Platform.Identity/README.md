@@ -47,3 +47,39 @@ Please ensure your code follows the existing style and includes appropriate test
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+### Opt-in authority-owned role provisioning
+
+`AddEntitlementProvisioning` is a separate, explicit registration with an
+enumerated canonical role allowlist. It installs no endpoint, no default policy
+and grants nothing. A host must provide `IEntitlementProvisioningPolicy` that
+checks the authenticated operator's **current** administrative authority for the
+exact application, subject, role and operation, and the existing target's active
+membership. The service independently parses the current application access
+bearer using the existing authority, checks its exact application resource
+and same group, and refuses self-assignment, unknown roles and missing policy.
+Expose only through an explicitly protected server-side operator experience
+with appropriate request protection and approval. Never accept an actor from
+request JSON, or infer admin rights from email or ordinary sign-in.
+
+The existing private Role record remains the issuance authority. A fresh read
+returns membership and its opaque row version; absent row is null. Each change
+has a unique operation ID and exact expected version. The private
+RoleProvisioningOperation table durably records actor, target, intent and final
+receipt. The service uses create-only intents, conditional Role create/update
+and conditional receipts; no force replacement or deletion. The Role row's
+last operation marker is checked against the completed ledger before a later
+change. A lost response, conflicting operation or incomplete receipt is held
+or reconciled only by exact readback; do not blindly retry or overwrite.
+Historical receipt replay does not imply current membership. The service does
+not make already-issued application tokens expire instantly; a fresh token
+reflects current authoritative membership, with existing token lifetime policy.
+
+The host must provision the private RoleProvisioningOperation table and
+least-privilege access through its reviewed environment process, use authoritative
+uncached repositories, protect the private audit records and ensure this is the
+only approved writer for managed membership. Existing unrelated roles and
+entitlement descriptors remain unchanged. No new role grants, real-account
+setup, production data change or token/session revocation is implied by
+publishing this library. Validate synthetic TEST authority, exact policy,
+concurrent conditional changes and uncertain receipt recovery before activation.

@@ -1,0 +1,27 @@
+namespace Niobium.Platform.Identity;
+
+/// <summary>
+/// Private intent and receipt. One create-only operation ID per application; finalization is
+/// conditional. Actor/subject details belong to the authority's private storage, not logs.
+/// </summary>
+internal sealed class RoleProvisioningOperation : ITrackable
+{
+    [EntityKey(EntityKeyKind.PartitionKey)]
+    public Guid Application { get; set; }
+    [EntityKey(EntityKeyKind.RowKey)]
+    public Guid OperationId { get; set; }
+    [EntityKey(EntityKeyKind.ETag)]
+    public string? ETag { get; set; }
+    [EntityKey(EntityKeyKind.Timestamp)]
+    public DateTimeOffset? Timestamp { get; set; }
+    public DateTimeOffset? Created { get; set; }
+    public Guid Actor { get; set; }
+    public Guid Subject { get; set; }
+    public string Role { get; set; } = "";
+    public int ActionCode { get; set; }
+    public string? ExpectedVersion { get; set; }
+    // Stored values are private stable integers, independent of public enum ordinal changes.
+    public int ReceiptCode { get; set; }
+    public string? ResultVersion { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}

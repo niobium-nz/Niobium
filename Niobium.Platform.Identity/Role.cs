@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Niobium.Platform.Identity
 {
@@ -20,6 +20,9 @@ namespace Niobium.Platform.Identity
         public DateTimeOffset? Created { get; set; }
 
         public string? Roles { get; set; }
+
+        /// <summary>Private receipt marker on mutations through the opt-in provisioning service.</summary>
+        public Guid? LastProvisioningOperation { get; set; }
 
         public IEnumerable<string> GetRoles()
         {
