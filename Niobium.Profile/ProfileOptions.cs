@@ -14,6 +14,15 @@ namespace Niobium.Profile
         /// <summary>Whole authoritative operation deadline, including credential and response body.</summary>
         public TimeSpan AuthoritativeTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+        /// <summary>
+        /// Browser host supplies its supported Fetch request-option setter. The shared
+        /// capability owns the exact security values; no hook means browser unavailable.
+        /// </summary>
+        public Action<HttpRequestMessage, string, object>? SetBrowserAuthoritativeRequestOption { get; set; }
+
+        /// <summary>Browser host supplies its supported response-streaming setter.</summary>
+        public Action<HttpRequestMessage, bool>? SetBrowserAuthoritativeResponseStreaming { get; set; }
+
         public bool TestMode { get; set; }
 
         public void Validate()

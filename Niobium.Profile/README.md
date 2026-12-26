@@ -69,7 +69,28 @@ registration in the owning domain; this capability does not enroll users or
 assign entitlements.
 
 The existing legacy Profile DI registration does not construct the dedicated
-transport. Explicit authoritative operations use supported native/server
-transports only; the browser/WASM Channel capability returns Unavailable and
-does not open or fall back to a less restricted transport. Legacy read/merge
-remain available in browser hosts.
+transport. In Blazor WebAssembly the explicit authoritative capability uses a
+dedicated browser Fetch handler and requires the host to supply supported browser
+request-option and streaming setters. For example, a Blazor app with the
+existing `Microsoft.AspNetCore.Components.WebAssembly.Http` extensions can set:
+
+```csharp
+using Microsoft.AspNetCore.Components.WebAssembly.Http;
+
+services.AddProfile(options =>
+{
+    // Set ProfileServiceHost and any existing application-specific options.
+    options.SetBrowserAuthoritativeRequestOption =
+        (request, name, value) => request.SetBrowserRequestOption(name, value);
+    options.SetBrowserAuthoritativeResponseStreaming =
+        (request, enabled) => request.SetBrowserResponseStreamingEnabled(enabled);
+});
+```
+
+The shared capability supplies the fixed Fetch security options
+redirect=error, cache=no-store, credentials=omit and response streaming enabled.
+If either browser interop setter is absent, authoritative calls return
+Unavailable before authenticating or sending a request. They never fall back to
+the legacy browser client; ordinary read/merge remain available. Validate the
+actual browser transport and CORS response header exposure against a synthetic
+TEST Profile authority before adopting browser authoritative operations.

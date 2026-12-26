@@ -1,4 +1,5 @@
 using Azure.Core;
+using Azure.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -155,6 +156,33 @@ public sealed class AuthoritativeProfileTests
     }
 
     [TestMethod]
+    public async Task BrowserPathRequiresBothSettersAndFixesFetchSecurityValues()
+    {
+        FixtureHandler handler = new() { Response = () => new HttpResponseMessage(HttpStatusCode.Created) };
+        ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
+        FixtureService missing = new(handler, options, browser: true);
+        Assert.AreEqual(ProfileOutcome.Unavailable, await missing.CreateIfAbsentAsync(tenant, subject, new { Name = "fixture" }));
+        Assert.AreEqual(0, handler.Requests);
+
+        Dictionary<string, object> values = new(StringComparer.Ordinal);
+        bool streaming = false;
+        options.SetBrowserAuthoritativeRequestOption = (_, name, value) => values.Add(name, value);
+        options.SetBrowserAuthoritativeResponseStreaming = (_, enabled) => streaming = enabled;
+        FixtureService browser = new(handler, options, browser: true);
+        Assert.AreEqual(ProfileOutcome.Created, await browser.CreateIfAbsentAsync(tenant, subject, new { Name = "fixture" }));
+        Assert.AreEqual("error", values["redirect"]);
+        Assert.AreEqual("no-store", values["cache"]);
+        Assert.AreEqual("omit", values["credentials"]);
+        Assert.IsTrue(streaming);
+        Assert.AreEqual(1, handler.Requests);
+
+        options.SetBrowserAuthoritativeRequestOption = (request, _, _) => request.RequestUri = new Uri("https://unexpected.fixture.invalid");
+        FixtureService unsafeSetter = new(handler, options, browser: true);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => unsafeSetter.ReadAuthoritativeAsync(tenant, subject));
+        Assert.AreEqual(1, handler.Requests);
+    }
+
+    [TestMethod]
     public async Task WholeDeadlineIncludesCredentialHeadersAndStalledSuccessBody()
     {
         ProfileOptions options = OptionsFor("profile.fixture.invalid", "fixture-resource");
@@ -210,6 +238,23 @@ public sealed class AuthoritativeProfileTests
         };
         Assert.AreEqual(ProfileOutcome.Uncertain, await Create(handler).CreateIfAbsentAsync(tenant, subject, new { Name = "synthetic" }, cancellation.Token));
         Assert.AreEqual(1, handler.Requests);
+    }
+
+    [TestMethod]
+    public void ExplicitWorkloadIdentitySelectsManagedAndFederatedIdentityWithoutDeveloperFallback()
+    {
+        ProfileOptions configured = OptionsFor("profile.fixture.invalid", "fixture-resource");
+        configured.TestMode = true;
+        configured.WorkloadIdentityClientId = "b708f1a0-329d-4cc4-9879-c5ead7f7e740";
+        DefaultAzureCredentialOptions selected = ProfileWorkloadTokenSource.CredentialOptions(configured);
+        Assert.AreEqual(configured.WorkloadIdentityClientId, selected.ManagedIdentityClientId);
+        Assert.AreEqual(configured.WorkloadIdentityClientId, selected.WorkloadIdentityClientId);
+        Assert.IsTrue(selected.ExcludeEnvironmentCredential);
+        Assert.IsTrue(selected.ExcludeVisualStudioCredential && selected.ExcludeVisualStudioCodeCredential);
+        Assert.IsTrue(selected.ExcludeAzureCliCredential && selected.ExcludeAzurePowerShellCredential && selected.ExcludeAzureDeveloperCliCredential);
+        Assert.IsTrue(selected.ExcludeInteractiveBrowserCredential && selected.ExcludeBrokerCredential);
+        Assert.IsFalse(selected.ExcludeManagedIdentityCredential);
+        Assert.IsFalse(selected.ExcludeWorkloadIdentityCredential);
     }
 
     [TestMethod]
@@ -315,9 +360,9 @@ public sealed class AuthoritativeProfileTests
         return response;
     }
 
-    private sealed class FixtureService(HttpMessageHandler handler, ProfileOptions options, bool stallCredential = false)
+    private sealed class FixtureService(HttpMessageHandler handler, ProfileOptions options, bool stallCredential = false, bool browser = false)
         : GenericProfileService<FixtureProfile>(new TrapFactory(), Microsoft.Extensions.Options.Options.Create(options),
-            NullLogger<GenericProfileService<FixtureProfile>>.Instance, new AuthoritativeProfileTransport(options, handler))
+            NullLogger<GenericProfileService<FixtureProfile>>.Instance, new AuthoritativeProfileTransport(options, handler, browser))
     {
         protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
         {

@@ -97,7 +97,7 @@ namespace Niobium.Profile
         {
             if (tenant == Guid.Empty || user == Guid.Empty)
                 return new(ProfileOutcome.Rejected);
-            if (authoritativeTransport == null)
+            if (authoritativeTransport?.IsAvailable != true)
                 return new(ProfileOutcome.Unavailable);
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
@@ -152,7 +152,7 @@ namespace Niobium.Profile
             if (tenant == Guid.Empty || user == Guid.Empty || registration == null
                 || registration is IProfile profile && (profile.PartitionKey != tenant || profile.RowKey != user))
                 return ProfileOutcome.Rejected;
-            if (authoritativeTransport == null)
+            if (authoritativeTransport?.IsAvailable != true)
                 return ProfileOutcome.Unavailable;
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(AuthoritativeProfileTransport.MaximumDuration);
@@ -242,11 +242,23 @@ namespace Niobium.Profile
                 && !endpoint.Contains('\\') && !endpoint.Contains('?') && !endpoint.Contains('#')
                 && !endpoint.Split('/').Any(segment => segment is "." or ".." || segment.Contains('%') || segment.Any(Char.IsControl));
 
-        private static HttpRequestMessage Request(HttpMethod method, string endpoint, Guid tenant, Guid user)
+        private HttpRequestMessage Request(HttpMethod method, string endpoint, Guid tenant, Guid user)
         {
-            HttpRequestMessage request = new(method, new Uri($"{endpoint}/{tenant:D}/{user:D}", UriKind.Relative));
-            request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true, NoCache = true };
-            return request;
+            Uri relative = new($"{endpoint}/{tenant:D}/{user:D}", UriKind.Relative);
+            HttpRequestMessage request = new(method, relative);
+            try
+            {
+                authoritativeTransport!.ConfigureRequest(request);
+                if (request.Method != method || request.RequestUri != relative || request.Content != null || request.Headers.Any())
+                    throw new InvalidOperationException("The browser Profile setter must configure request options only.");
+                request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true, NoCache = true };
+                return request;
+            }
+            catch
+            {
+                request.Dispose();
+                throw;
+            }
         }
 
         private static bool MatchesIdentity(JsonElement profile, string name, Guid expected, bool required = true)

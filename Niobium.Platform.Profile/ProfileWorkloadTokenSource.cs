@@ -18,11 +18,31 @@ internal sealed class ProfileWorkloadTokenSource
     {
         host = new Uri(options.ProfileServiceHost, UriKind.Absolute);
         resource = options.ProfileAppID;
-        this.credential = credential ?? new DefaultAzureCredential(new DefaultAzureCredentialOptions
+        this.credential = credential ?? new DefaultAzureCredential(CredentialOptions(options));
+    }
+
+    internal static DefaultAzureCredentialOptions CredentialOptions(ProfileOptions profile)
+    {
+        DefaultAzureCredentialOptions options = new() { ExcludeInteractiveBrowserCredential = !profile.TestMode };
+        if (!String.IsNullOrWhiteSpace(profile.WorkloadIdentityClientId))
         {
-            ExcludeInteractiveBrowserCredential = !options.TestMode,
-            ManagedIdentityClientId = options.WorkloadIdentityClientId,
-        });
+            if (!Guid.TryParse(profile.WorkloadIdentityClientId, out Guid workload) || workload == Guid.Empty)
+                throw new ArgumentException("An explicit Profile workload identity must be a nonempty application client ID.");
+            string clientId = workload.ToString("D");
+            options.ManagedIdentityClientId = clientId;
+            options.WorkloadIdentityClientId = clientId;
+            // Explicit workload identity is not permission to silently use an unrelated
+            // developer credential or an environment client secret instead.
+            options.ExcludeEnvironmentCredential = true;
+            options.ExcludeVisualStudioCredential = true;
+            options.ExcludeVisualStudioCodeCredential = true;
+            options.ExcludeAzureCliCredential = true;
+            options.ExcludeAzurePowerShellCredential = true;
+            options.ExcludeAzureDeveloperCliCredential = true;
+            options.ExcludeInteractiveBrowserCredential = true;
+            options.ExcludeBrokerCredential = true;
+        }
+        return options;
     }
 
     internal async Task<string> GetAsync(Uri? authority, string? configuredResource, CancellationToken cancellationToken)

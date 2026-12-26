@@ -14,8 +14,7 @@ namespace Niobium.Channel.Profile
 
             Niobium.Profile.DependencyModule.AddProfile(services, options, testMode);
             services.AddTransient(typeof(IProfileService<>), typeof(ChannelProfileService<>));
-            services.AddTransient(typeof(IAuthoritativeProfileService<>), OperatingSystem.IsBrowser()
-                ? typeof(BrowserAuthoritativeProfileUnavailable<>) : typeof(AuthoritativeChannelProfileService<>));
+            services.AddTransient(typeof(IAuthoritativeProfileService<>), typeof(AuthoritativeChannelProfileService<>));
             return services;
         }
     }

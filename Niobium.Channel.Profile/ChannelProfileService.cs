@@ -41,22 +41,4 @@ namespace Niobium.Channel.Profile
         : ChannelProfileService<T>(authenticator, httpClientFactory, options, logger, transport)
         where T : class, IProfile;
 
-    // Browser/WASM cannot enforce the dedicated native transport's redirect, credential
-    // and retry boundaries. Expose a fail-closed result without constructing that transport.
-    internal sealed class BrowserAuthoritativeProfileUnavailable<T> : IAuthoritativeProfileService<T>
-        where T : class, IProfile
-    {
-        public Task<ProfileReadResult<T>> ReadAuthoritativeAsync(Guid tenant, Guid user, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(new ProfileReadResult<T>(ProfileOutcome.Unavailable));
-        }
-
-        public Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user, TRegistration registration,
-            CancellationToken cancellationToken = default) where TRegistration : class
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(ProfileOutcome.Unavailable);
-        }
-    }
 }
