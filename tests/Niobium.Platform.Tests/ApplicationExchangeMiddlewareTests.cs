@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -170,6 +171,49 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        [DataRow(RepositoryFailureKind.AccessDenied)]
+        [DataRow(RepositoryFailureKind.Unavailable)]
+        [DataRow(RepositoryFailureKind.Cancelled)]
+        public async Task Unavailable_role_or_entitlement_read_never_mints_a_partial_token(RepositoryFailureKind kind)
+        {
+            RepositoryFailureException failure = new(kind, RepositoryWriteOutcome.NotApplicable,
+                new InvalidOperationException("synthetic restricted provider detail"));
+            using (Fixture roleFixture = new(false))
+            {
+                roleFixture.Roles.Failure = failure;
+                DefaultHttpContext context = await roleFixture.Exchange(roleFixture.AppA, handleRepositoryFailure: true);
+                await AssertRepositoryUnavailable(context);
+                Assert.AreEqual(0, roleFixture.TokenBuilder.Calls);
+                Assert.IsNotNull(roleFixture.Roles.Lookup);
+                Assert.AreEqual(0, roleFixture.Descriptor.Calls.Count);
+            }
+
+            FailingEntitlementRepository entitlementRepository = new(failure);
+            using (Fixture entitlementFixture = new(false, additionalDescriptor: new DatabaseEntitlementStore(entitlementRepository)))
+            {
+                DefaultHttpContext context = await entitlementFixture.Exchange(entitlementFixture.AppA, handleRepositoryFailure: true);
+                await AssertRepositoryUnavailable(context);
+                Assert.AreEqual(1, entitlementRepository.Calls);
+                Assert.AreEqual(0, entitlementFixture.TokenBuilder.Calls);
+                Assert.IsNotNull(entitlementFixture.Roles.Lookup);
+                // Other descriptors can have been evaluated, but no partial claims are issued.
+                Assert.IsTrue(entitlementFixture.Descriptor.Calls.Count > 0);
+            }
+        }
+
+        private static async Task AssertRepositoryUnavailable(DefaultHttpContext context)
+        {
+            Assert.AreEqual(503, context.Response.StatusCode);
+            Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+            Assert.IsFalse(context.Response.Headers.ContainsKey("WWW-Authenticate"));
+            Assert.IsFalse(context.Response.Headers.ContainsKey("Retry-After"));
+            JsonElement payload = await Response<JsonElement>(context);
+            Assert.AreEqual(503, payload.GetProperty("code").GetInt32());
+            Assert.IsFalse(payload.TryGetProperty("access_token", out _));
+            Assert.IsFalse(payload.GetRawText().Contains("synthetic restricted provider detail", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
         public async Task Non_exchange_request_reaches_next()
         {
             using Fixture fixture = new(false);
@@ -228,9 +272,10 @@ namespace Niobium.Platform.Tests
             public RecordingRoleRepository Roles { get; } = new();
             public RecordingDescriptor Descriptor { get; } = new();
             public PrincipalParser Parser { get; }
+            public RecordingTokenBuilder TokenBuilder { get; }
             public AccessTokenMiddleware Middleware { get; }
 
-            public Fixture(bool multiple, Check? check = null)
+            public Fixture(bool multiple, Check? check = null, IEntitlementDescriptor? additionalDescriptor = null)
             {
                 Configured = new()
                 {
@@ -244,8 +289,10 @@ namespace Niobium.Platform.Tests
                 };
                 IOptions<IdentityServiceOptions> options = Options.Create(Configured);
                 Parser = new(options);
-                Middleware = new(new Lazy<IRepository<Role>>(() => Roles), new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [Descriptor]),
-                    new BearerTokenBuilder(options), Parser, options,
+                TokenBuilder = new(new BearerTokenBuilder(options));
+                Middleware = new(new Lazy<IRepository<Role>>(() => Roles), new Lazy<IEnumerable<IEntitlementDescriptor>>(() =>
+                    additionalDescriptor == null ? [Descriptor] : [Descriptor, additionalDescriptor]),
+                    TokenBuilder, Parser, options,
                     new Lazy<IEnumerable<ITokenExchangeEligibility>>(() => check == null ? [] : [check]));
             }
 
@@ -257,7 +304,8 @@ namespace Niobium.Platform.Tests
             });
 
             public async Task<DefaultHttpContext> Exchange(Guid app, string? selector = null, string? assertion = null,
-                string resource = Resource, string client = "public-client", string suffix = "", Action<DefaultHttpContext>? mutate = null)
+                string resource = Resource, string client = "public-client", string suffix = "", Action<DefaultHttpContext>? mutate = null,
+                bool handleRepositoryFailure = false)
             {
                 using FormUrlEncodedContent form = new(TokenExchangeProtocol.CreateParameters(client, assertion ?? AssertFor(app), resource));
                 string payload = await form.ReadAsStringAsync() + suffix;
@@ -273,7 +321,11 @@ namespace Niobium.Platform.Tests
                     context.Request.Headers[Header] = selector;
                 context.Response.Body = new MemoryStream();
                 mutate?.Invoke(context);
-                await Middleware.InvokeAsync(context, _ => throw new InvalidOperationException("Exchange must not fall through."));
+                RequestDelegate exchange = ctx => Middleware.InvokeAsync(ctx, _ => throw new InvalidOperationException("Exchange must not fall through."));
+                if (handleRepositoryFailure)
+                    await new ErrorHandlingMiddleware(NullLogger<ErrorHandlingMiddleware>.Instance).InvokeAsync(context, exchange);
+                else
+                    await exchange(context);
                 return context;
             }
 
@@ -312,13 +364,45 @@ namespace Niobium.Platform.Tests
             }
         }
 
+        private sealed class RecordingTokenBuilder(ITokenBuilder inner) : ITokenBuilder
+        {
+            public int Calls { get; private set; }
+            public Task<string> BuildAsync(Guid tenant, string mainIdentity, IEnumerable<KeyValuePair<string, string>>? claims = null,
+                string? audience = null, IEnumerable<string>? roles = null)
+            {
+                Calls++;
+                return inner.BuildAsync(tenant, mainIdentity, claims, audience, roles);
+            }
+        }
+
+        private sealed class FailingEntitlementRepository(RepositoryFailureException failure) : IRepository<Entitlement>
+        {
+            public int Calls { get; private set; }
+            public Task<Entitlement?> RetrieveAsync(string partitionKey, string rowKey, IList<string>? fields = null, CancellationToken cancellationToken = default)
+            {
+                Calls++;
+                return Task.FromException<Entitlement?>(failure);
+            }
+            public Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<IEnumerable<Entitlement>> CreateAsync(IEnumerable<Entitlement> entities, bool replaceIfExist = false, DateTimeOffset? expiry = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<IEnumerable<Entitlement>> UpdateAsync(IEnumerable<Entitlement> entities, bool preconditionCheck = true, bool mergeIfExists = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task DeleteAsync(IEnumerable<Entitlement> entities, bool preconditionCheck = true, bool successIfNotExist = true, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<EntityBag<Entitlement>> GetAsync(int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<EntityBag<Entitlement>> GetAsync(string partitionKey, int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public IAsyncEnumerable<Entitlement> GetAsync(IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public IAsyncEnumerable<Entitlement> GetAsync(string partitionKey, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        }
+
         private sealed class RecordingRoleRepository : IRepository<Role>
         {
             public (string, string)? Lookup { get; private set; }
             public string? Assigned { get; set; } = "BILLER";
+            public RepositoryFailureException? Failure { get; set; }
             public Task<Role?> RetrieveAsync(string partitionKey, string rowKey, IList<string>? fields = null, CancellationToken cancellationToken = default)
             {
                 Lookup = (partitionKey, rowKey);
+                if (Failure is { } failure)
+                    return Task.FromException<Role?>(failure);
                 return Task.FromResult<Role?>(Assigned == null ? null : new() { Tenant = Guid.Parse(partitionKey), User = Guid.Parse(rowKey), Roles = Assigned });
             }
             public Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();

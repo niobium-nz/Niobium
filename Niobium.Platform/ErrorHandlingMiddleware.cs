@@ -16,6 +16,41 @@ namespace Niobium.Platform
             {
                 await next(context);
             }
+            catch (RepositoryFailureException failure)
+            {
+                // An unhandled storage/dependency failure is not a caller authorization
+                // decision or permission to retry a mutation. Keep provider diagnostics out
+                // of ordinary HTTP responses and request logs, including uncertain writes.
+                logger.LogWarning("Repository operation failed. Kind: {FailureKind}, write outcome: {WriteOutcome}.",
+                    failure.Kind, failure.WriteOutcome);
+
+                if (context.RequestAborted.IsCancellationRequested || context.Response.HasStarted)
+                {
+                    // Preserve the failure and write evidence without forwarding the native
+                    // exception to host-level logging. Do not append or replace a sent response.
+                    throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
+                }
+
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.ContentLength = null;
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Headers.Pragma = "no-cache";
+                context.Response.Headers.Remove("Retry-After");
+                context.Response.Headers.Remove("WWW-Authenticate");
+                try
+                {
+                    await context.Response.WriteAsJsonAsync(new GenericErrorPayload
+                    {
+                        Code = StatusCodes.Status503ServiceUnavailable,
+                        Message = "The service is temporarily unavailable.",
+                    }, serializationOptions, responseContentType, context.RequestAborted);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    // Cancellation can arrive while writing the fixed error response.
+                    throw new RepositoryFailureException(failure.Kind, failure.WriteOutcome);
+                }
+            }
             catch (ApplicationException ex)
             {
                 context.Response.StatusCode = ex.ErrorCode is >= 100 and <= 999 ? ex.ErrorCode : (int)HttpStatusCode.InternalServerError;

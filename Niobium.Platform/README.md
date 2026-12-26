@@ -49,6 +49,12 @@ For a named or typed client, `.ConfigureAutoRedirect(false)` changes redirect po
 
 The package also supplies application configuration/cache abstractions, error middleware and extension points used by Niobium adapters. Follow the [developer documentation](../docs/README.md) for actual API ownership, identity/resource boundaries and consumer examples.
 
+### Unhandled repository failures at the HTTP boundary
+
+With the shared `UsePlatform` middleware, an unhandled provider-neutral `RepositoryFailureException` returns a fixed HTTP 503 JSON error with `no-store` / `no-cache`. The response does not expose the provider exception, entity identifiers, internal failure classification or write outcome. Logs record only the bounded semantic kind and write outcome. Dependency access denial is not a caller-authentication decision; the fallback does not set a challenge or a retry hint. Application/domain code still owns any deliberate business-specific translation into `ApplicationException` and must reconcile uncertain mutation outcomes before retrying or releasing durable fences.
+
+If the request is already cancelled or its response started, the middleware does not append or replace a response. It propagates a sanitized typed failure preserving the semantic kind and mutation outcome. A 503 indicates an unsuccessful request, **not** evidence that a write was never committed. The adapter does not retry writes, mint partial identity claims, or enable semantic mode for any repository. Consumers must separately verify every host and failure path before opting in to `StorageTableOptions.ReportSemanticFailures` (default off).
+
 ## Development and release
 
 Use a feature branch and the repository's [PR approval and release handoff](../docs/pr-approval-handoff.md). The platform test project includes HTTP, identity and container-default regression tests. PR CI builds/tests without publishing; verified package publication must precede consumer adoption.
