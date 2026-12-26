@@ -33,6 +33,10 @@ var app = builder.Build();
 // ...
 ```
 
+### Shared HTTP repository failure handling
+
+HTTP function invocations use the same [provider-neutral error boundary](../Niobium.Platform/README.md#unhandled-repository-failures-at-the-http-boundary) as ordinary ASP.NET Core hosts through the Functions middleware adaptor. An unhandled typed repository failure produces a fixed, non-cacheable HTTP 503 without internal provider details or a retry instruction. This is not evidence that a write did not commit. The adaptor deliberately does **not** handle non-HTTP trigger exceptions; queue, timer and other worker failures continue to propagate to the worker's configured failure/retry handling. No storage semantic flag, deployment configuration or role grant is changed by this middleware.
+
 ## Contributing
 
 Contributions are welcome! To contribute:

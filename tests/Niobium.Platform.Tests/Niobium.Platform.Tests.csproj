@@ -13,6 +13,7 @@
     <ProjectReference Include="../../Niobium.Messaging.Dapr/Niobium.Messaging.Dapr.csproj" />
     <ProjectReference Include="../../Niobium.Messaging.ServiceBus/Niobium.Messaging.ServiceBus.csproj" />
     <ProjectReference Include="../../Niobium.Platform/Niobium.Platform.csproj" />
+    <ProjectReference Include="../../Niobium.Platform.Functions/Niobium.Platform.Functions.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Notification.Email.SendGrid/Niobium.Platform.Notification.Email.SendGrid.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Identity/Niobium.Platform.Identity.csproj" />
     <ProjectReference Include="../../Niobium.Platform.Profile/Niobium.Platform.Profile.csproj" />
