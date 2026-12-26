@@ -16,6 +16,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Niobium.Platform.Tests;
 
@@ -114,6 +115,148 @@ public sealed class AuthoritativeProfileTests
         FixtureService service = Create(handler);
         Assert.AreEqual(ProfileOutcome.Rejected, await service.CreateIfAbsentAsync(tenant, subject,
             new { partitionKey = Guid.NewGuid(), rowKey = subject }));
+        Assert.AreEqual(0, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task RegistrationSpellingIsExplicitAndPreservesExistingDefaultAndAttributes()
+    {
+        FixtureHandler handler = new() { Response = () => new HttpResponseMessage(HttpStatusCode.Created) };
+        IAuthoritativeProfileService<FixtureProfile> service = Create(handler);
+        RegistrationFixture value = new() { LegalName = "synthetic", ExternalName = "fixture" };
+        // The legacy call (including an explicit default cancellation argument) remains unambiguous.
+        Assert.AreEqual(ProfileOutcome.Created, await service.CreateIfAbsentAsync(tenant, subject, value, default));
+        using (JsonDocument web = JsonDocument.Parse(handler.LastBody!))
+        {
+            Assert.IsTrue(web.RootElement.TryGetProperty("legalName", out _));
+            Assert.IsFalse(web.RootElement.TryGetProperty("LegalName", out _));
+            Assert.AreEqual("fixture", web.RootElement.GetProperty("ExplicitAlias").GetString());
+        }
+        Assert.AreEqual(ProfileOutcome.Created, await service.CreateIfAbsentAsync(tenant, subject, value,
+            ProfileRegistrationFieldNames.DeclaredMemberNames, CancellationToken.None));
+        Assert.AreEqual(JsonSerializer.Serialize(value, JsonSerializerOptions.Default), handler.LastBody);
+        using (JsonDocument declared = JsonDocument.Parse(handler.LastBody!))
+        {
+            Assert.IsTrue(declared.RootElement.TryGetProperty("LegalName", out _));
+            Assert.IsFalse(declared.RootElement.TryGetProperty("legalName", out _));
+            Assert.AreEqual("fixture", declared.RootElement.GetProperty("ExplicitAlias").GetString());
+        }
+        Assert.AreEqual(2, handler.Requests);
+        Assert.IsTrue(handler.SawConditional);
+        Assert.IsTrue(handler.SawNoStore);
+    }
+
+    [TestMethod]
+    public async Task UnsupportedNamingAndDuplicateRegistrationFieldsAreRejectedBeforeCredentialOrSubmission()
+    {
+        FixtureHandler handler = new() { Response = () => new HttpResponseMessage(HttpStatusCode.Created) };
+        FixtureService service = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        Assert.AreEqual(ProfileOutcome.Rejected, await service.CreateIfAbsentAsync(tenant, subject, new { Name = "fixture" },
+            (ProfileRegistrationFieldNames)99, CancellationToken.None));
+        foreach (ProfileRegistrationFieldNames format in Enum.GetValues<ProfileRegistrationFieldNames>())
+        {
+            Dictionary<string, object> duplicates = new(StringComparer.Ordinal) { ["Name"] = "a", ["name"] = "b" };
+            Assert.AreEqual(ProfileOutcome.Rejected, await service.CreateIfAbsentAsync(tenant, subject, duplicates, format, CancellationToken.None));
+            using JsonDocument exactDuplicates = JsonDocument.Parse("""{"Name":"a","Name":"a"}""");
+            Assert.AreEqual(ProfileOutcome.Rejected, await service.CreateIfAbsentAsync(tenant, subject, exactDuplicates, format, CancellationToken.None));
+            using JsonDocument unknownDuplicates = JsonDocument.Parse("""{"Name":"a","x":"b","X":null}""");
+            Assert.AreEqual(ProfileOutcome.Rejected, await service.CreateIfAbsentAsync(tenant, subject, unknownDuplicates, format, CancellationToken.None));
+        }
+        Assert.AreEqual(0, handler.Requests);
+        Assert.AreEqual(0, service.CredentialCalls);
+        IAuthoritativeProfileService<FixtureProfile> legacy = new LegacyAuthoritativeContract();
+        Assert.AreEqual(ProfileOutcome.Created, await legacy.CreateIfAbsentAsync(tenant, subject, new { Name = "fixture" },
+            ProfileRegistrationFieldNames.CamelCase, CancellationToken.None));
+        Assert.AreEqual(ProfileOutcome.Rejected, await legacy.CreateIfAbsentAsync(tenant, subject, new { Name = "fixture" },
+            ProfileRegistrationFieldNames.DeclaredMemberNames, CancellationToken.None));
+        Assert.AreEqual(1, ((LegacyAuthoritativeContract)legacy).Calls);
+    }
+
+    [TestMethod]
+    public async Task BothProfileReadsRejectAmbiguousKnownUnknownOrExactDuplicateFields()
+    {
+        FixtureHandler handler = new();
+        FixtureService authoritative = Create(handler);
+        LegacyRequestFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        foreach (string fields in new[] { "\"Name\":\"a\",\"name\":\"b\"", "\"Name\":\"same\",\"Name\":\"same\"", "\"Ignored\":1,\"ignored\":null" })
+        {
+            handler.Response = () => Json(HttpStatusCode.OK, $$$"""{"PartitionKey":"{{{tenant}}}","RowKey":"{{{subject}}}",{{{fields}}}}""");
+            Assert.AreEqual(ProfileOutcome.InvalidResponse, (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+            Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.RetrieveAsync(tenant, subject));
+            Assert.AreEqual(InternalError.InternalServerError, failure.ErrorCode);
+            Assert.IsNull(failure.InnerException);
+        }
+        foreach (string name in new[] { "Name", "name" })
+        {
+            handler.Response = () => Json(HttpStatusCode.OK, $$$"""{"PartitionKey":"{{{tenant}}}","RowKey":"{{{subject}}}","{{{name}}}":"fixture"}""");
+            Assert.AreEqual("fixture", (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Profile!.Name);
+            Assert.AreEqual("fixture", (await legacy.RetrieveAsync(tenant, subject))!.Name);
+        }
+        handler.Response = () => Json(HttpStatusCode.OK, "null");
+        Assert.IsNull(await legacy.RetrieveAsync(tenant, subject));
+        Assert.AreEqual(ProfileOutcome.InvalidResponse, (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+    }
+
+    [TestMethod]
+    public async Task OnlyFreshExactlyMarkedAuthorityConflictMeansInvalidExistingProfile()
+    {
+        FixtureHandler handler = new();
+        FixtureService service = Create(handler);
+        foreach ((bool fresh, string[] markers, ProfileOutcome outcome) in new[]
+        {
+            (true, new[] { "ambiguous" }, ProfileOutcome.InvalidResponse),
+            (false, new[] { "ambiguous" }, ProfileOutcome.Unavailable),
+            (true, new[] { "ambiguous", "missing" }, ProfileOutcome.Unavailable),
+            (true, Array.Empty<string>(), ProfileOutcome.Unavailable),
+        })
+        {
+            handler.Response = () =>
+            {
+                HttpResponseMessage response = new(HttpStatusCode.Conflict);
+                if (fresh) response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+                if (markers.Length > 0) response.Headers.Add("Niobium-Profile", markers);
+                return response;
+            };
+            Assert.AreEqual(outcome, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        }
+    }
+
+    [TestMethod]
+    public async Task OrdinaryMergeKeepsCamelContractButDoesNotReportExplicitUnsuccessfulStatusAsSuccess()
+    {
+        FixtureHandler handler = new() { Response = () => new(HttpStatusCode.OK) };
+        LegacyRequestFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        FixtureProfile value = new() { PartitionKey = tenant, RowKey = subject, Name = "fixture" };
+        await legacy.MergeAsync(tenant, subject, value);
+        using (JsonDocument json = JsonDocument.Parse(handler.LastBody!))
+            Assert.AreEqual("fixture", json.RootElement.GetProperty("name").GetString());
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.Conflict, HttpStatusCode.PreconditionFailed, HttpStatusCode.ServiceUnavailable })
+        {
+            handler.Response = () => Json(status, """{"private":"synthetic-provider-detail"}""");
+            Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.MergeAsync(tenant, subject, value));
+            Assert.AreEqual((int)status, failure.ErrorCode);
+            Assert.IsNull(failure.InnerException);
+            Assert.IsFalse(failure.Message.Contains("synthetic-provider-detail", StringComparison.Ordinal));
+        }
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.Redirect, HttpStatusCode.NotModified, (HttpStatusCode)700 })
+        {
+            handler.Response = () => Json(status, """{"private":"synthetic-provider-detail"}""");
+            Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.MergeAsync(tenant, subject, value));
+            Assert.AreEqual(InternalError.BadGateway, failure.ErrorCode);
+            Assert.IsNull(failure.InnerException);
+        }
+        Assert.AreEqual(7, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task OrdinaryMergeRejectsAmbiguousSerializedFieldsWithoutSending()
+    {
+        FixtureHandler handler = new() { Response = () => new(HttpStatusCode.OK) };
+        AmbiguousMergeFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        Niobium.ApplicationException failure = await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() =>
+            legacy.MergeAsync(tenant, subject, new AmbiguousProfile { PartitionKey = tenant, RowKey = subject }));
+        Assert.AreEqual(InternalError.BadRequest, failure.ErrorCode);
+        Assert.IsNull(failure.InnerException);
         Assert.AreEqual(0, handler.Requests);
     }
 
@@ -364,13 +507,84 @@ public sealed class AuthoritativeProfileTests
         : GenericProfileService<FixtureProfile>(new TrapFactory(), Microsoft.Extensions.Options.Options.Create(options),
             NullLogger<GenericProfileService<FixtureProfile>>.Instance, new AuthoritativeProfileTransport(options, handler, browser))
     {
+        public int CredentialCalls { get; private set; }
         protected override async Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
         {
+            CredentialCalls++;
             if (stallCredential)
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
             return httpClient;
         }
+    }
+
+    private sealed class RegistrationFixture
+    {
+        public required string LegalName { get; init; }
+        [JsonPropertyName("ExplicitAlias")]
+        public required string ExternalName { get; init; }
+    }
+
+    private sealed class LegacyAuthoritativeContract : IAuthoritativeProfileService<FixtureProfile>
+    {
+        public int Calls { get; private set; }
+        public Task<ProfileReadResult<FixtureProfile>> ReadAuthoritativeAsync(Guid tenant, Guid user, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<ProfileOutcome> CreateIfAbsentAsync<TRegistration>(Guid tenant, Guid user, TRegistration registration,
+            CancellationToken cancellationToken = default) where TRegistration : class
+        {
+            Calls++;
+            return Task.FromResult(ProfileOutcome.Created);
+        }
+    }
+
+    private sealed class LegacyRequestFixture(FixtureHandler handler, ProfileOptions options)
+        : GenericProfileService<FixtureProfile>(new FixtureFactory(handler), Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<GenericProfileService<FixtureProfile>>.Instance)
+    {
+        protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
+            return Task.FromResult<HttpClient?>(httpClient);
+        }
+    }
+
+    private sealed class AmbiguousMergeFixture(FixtureHandler handler, ProfileOptions options)
+        : GenericProfileService<AmbiguousProfile>(new FixtureFactory(handler), Microsoft.Extensions.Options.Options.Create(options),
+            NullLogger<GenericProfileService<AmbiguousProfile>>.Instance)
+    {
+        protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "synthetic-token");
+            return Task.FromResult<HttpClient?>(httpClient);
+        }
+    }
+
+    [JsonConverter(typeof(AmbiguousProfileConverter))]
+    private sealed class AmbiguousProfile : IProfile
+    {
+        public Guid PartitionKey { get; set; }
+        public Guid RowKey { get; set; }
+        public DateTimeOffset? Timestamp { get; set; }
+        public string? ETag { get; set; }
+    }
+
+    private sealed class AmbiguousProfileConverter : JsonConverter<AmbiguousProfile>
+    {
+        public override AmbiguousProfile Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => throw new NotSupportedException();
+        public override void Write(Utf8JsonWriter writer, AmbiguousProfile value, JsonSerializerOptions options)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("Name", "fixture");
+            writer.WriteString("name", "fixture");
+            writer.WriteEndObject();
+        }
+    }
+
+    private sealed class FixtureFactory(FixtureHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false) { BaseAddress = new Uri("https://profile.fixture.invalid") };
     }
 
     private sealed class LegacyFixture(ProfileOptions options)
@@ -421,15 +635,17 @@ public sealed class AuthoritativeProfileTests
         public bool SawConditional { get; private set; }
         public bool SawNoStore { get; private set; }
         public Uri? LastUri { get; private set; }
+        public string? LastBody { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
             LastUri = request.RequestUri;
             SawNoStore = request.Headers.CacheControl?.NoStore == true && request.Headers.CacheControl?.NoCache == true;
             SawConditional = request.Headers.IfNoneMatch.Any(item => item == EntityTagHeaderValue.Any);
             Assert.AreEqual("synthetic-token", request.Headers.Authorization?.Parameter);
-            return Task.FromResult(Response());
+            LastBody = request.Content == null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return Response();
         }
     }
 
