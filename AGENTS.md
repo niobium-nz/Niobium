@@ -19,9 +19,10 @@ consumer-specific policy and recommended hardening must remain distinct.
 
 Follow the [PR approval and release handoff](docs/pr-approval-handoff.md) for
 owner-authorized implementation delivery. A separate independent review agent
-must review the exact head, record its model and reasoning effort, and submit a
-genuine current-head 5he11 approval only after the required checks and review
-concerns are satisfied. Automatic native Codex review is supplementary, not
+must perform exhaustive code and security review on every pushed PR head, including
+new changes and their affected context. Record the exact head, reviewer model and
+reasoning effort, and submit a genuine current-head 5he11 approval only after the
+required checks and review concerns are satisfied. Automatic native Codex review is supplementary, not
 the required review executor. Pending approval remains work in progress.
 
 Read [rich domains and data access](docs/domain-data-access.md) before changing

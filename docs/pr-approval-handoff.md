@@ -20,14 +20,31 @@ continues across resumed sessions; pending review is work in progress.
    owner's selected review model and reasoning effort (record the actual selection
    in the review evidence; do not claim a model or effort that was not used).
    Provide the exact PR/head, source baseline, tests, and CI without steering
-   the verdict. The reviewer independently examines code, security, architecture,
-   compatibility, failure/recovery behavior and the evidence relevant to the change.
+   the verdict. Invoke independent review for **every pushed PR head**, not just
+   for the first revision or a release candidate. The reviewer examines the entire
+   relevant diff and follows affected call sites, data flows, dependencies, test
+   coverage, and contracts beyond the changed lines. An unchanged source digest
+   may establish unchanged evidence, but does not replace reviewing the new head.
+   Do both exhaustive engineering correctness review (behavior, architecture,
+   concurrency, data integrity, error recovery, breaking changes, tests and delivery
+   impact) and exhaustive security review (entry points, trust boundaries,
+   authorization and data scoping, validation, sensitive data, dependencies, CI/CD,
+   and failure modes). Use the repository's [security review checklist](security-review-checklist.md)
+   and the actual affected context; explicitly identify evidence gaps and do not
+   claim that source review proves live infrastructure behavior. Record findings
+   with location, impact, evidence and severity, or record no findings with the
+   reviewed scope and any residual risk. Keep independent assessments grounded
+   in actual changes rather than speculative findings or mechanical style checks.
 4. Agent-driven review is the required review executor. Automatic native Codex
    review, if present, is supplementary evidence and does not substitute for the
    independent agent decision or impose an additional wait solely for its quota.
    Review all actual findings and human comments, fix actionable concerns,
    and repeat affected tests, exact-head CI and independent review after changes.
-   Required GitHub protection checks remain mandatory.
+   The review approach follows OpenAI's [engineering code-review guidance](https://developers.openai.com/blog/custom-code-review-rules-for-codex)
+   and [security review guidance](https://developers.openai.com/blog/building-security-review-into-your-sdlc-with-codex-security):
+   review the affected repository context as well as the diff, and treat the deeper
+   security assessment separately from general correctness. Required GitHub protection
+   checks remain mandatory.
 5. The independent approver verifies its separate authorized `5he11` connection
    and records its own genuine formal current-head approval only after required
    verification is complete and its concerns are resolved. Record the actual
