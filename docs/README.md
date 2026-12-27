@@ -1,34 +1,75 @@
 # Niobium developer documentation
 
-Start here when extending Niobium or building a service on it. These guides describe the framework as implemented, using Store, Notification and Invoicing as consumer evidence. They are not a claim that every consumer uses every framework feature or that deployed infrastructure has been security-audited.
+Choose a task below or browse the [package catalog](package-catalog.md) and
+[project references](development/project-inventory.md). New consumers should
+start with [host composition](architecture-and-conventions.md),
+[endpoint authorization](security-and-tokens.md), [resource grants](resource-access.md)
+and [message delivery](messaging.md).
 
-The 11 December 2026 authentication redesign has its own [framework exchange/adoption guide](rfc8693-exchange.md) and [cross-repository review ledger](authentication-redesign-review.md). They link to canonical Identity documentation and Invoicing's service-owned OAuth design, include Mermaid diagrams, and distinguish the unverified candidate from the required target. Their newer source baselines do not rewrite the historical baseline below. Treat the original package/candidate examples as dated evidence. The current [Profile capability](../Niobium.Profile/README.md), [provider-neutral storage/HTTP failure contract](../Niobium.Platform/README.md#unhandled-repository-failures-at-the-http-boundary), [adapter lifetimes](storage-client-lifetimes.md), [messaging](messaging.md#azure-service-bus-client-lifetime-and-delegated-authority) and [shared capability decision](capability-contracts.md) document later source improvements. Verify the published graph and actual consumer qualification separately; [framework #43](https://github.com/niobium-nz/Niobium/issues/43) and [#50](https://github.com/niobium-nz/Niobium/issues/50) still require actual downstream acceptance.
+## Which source governs a change?
+
+- **Contributors** follow [AGENTS.md](../AGENTS.md), [agent guidance](development/agent-guidance.md)
+  and the [PR approval and release process](pr-approval-handoff.md). Run
+  `python3 scripts/doc_context.py --task 'short non-sensitive task'` from the repository
+  root with the task or affected paths before planning, resuming, editing and handing off.
+- **Framework contracts** live in the task guides and owning packages. Check the
+  linked tests and implementation against the [actual package graph](package-upgrades.md).
+  A merged API, a published package and a consumer deployment are separate facts.
+- **Policy** stays with its owner. [Identity](https://github.com/niobium-nz/Niobium.Identity/tree/main/docs/authentication)
+  defines the upstream assertion. This framework owns [shared application exchange](rfc8693-exchange.md).
+  [Invoicing](https://github.com/niobium-nz/Niobium.Invoicing/blob/main/docs/authentication-and-mcp-oauth.md)
+  owns its OAuth grants and business authorization. [DevOps](https://github.com/niobium-nz/Niobium.DevOps/tree/main/docs)
+  owns [Azure resource naming](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md).
+- **Evidence** includes [consumer examples](consumer-patterns.md), the
+  [December authentication review](authentication-redesign-review.md) and
+  [WAHA investigations](social-adapters.md#historical-provider-investigations).
+  Treat dates, candidate status and package versions there as historical. Verify
+  downstream acceptance for [#43](https://github.com/niobium-nz/Niobium/issues/43)
+  and [#50](https://github.com/niobium-nz/Niobium/issues/50) separately.
 
 ## Reading paths
 
-| Task | Read |
-| --- | --- |
-| Understand package boundaries, host composition and coding conventions | [Architecture and conventions](architecture-and-conventions.md) |
-| Host an ASP.NET Core service in Azure Container Apps or Podman | [Container service defaults, telemetry and probes](container-hosting.md) |
-| Name Azure resources for a service deployment | [Azure naming guide](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md) · [Current DevOps documentation](https://github.com/niobium-nz/Niobium.DevOps/tree/main/docs) |
-| Name model keys or change ID, JSON or Blob-path representations | [Model contracts](model-contracts.md) |
-| Add a domain, entity, repository or conditional write | [Rich domains and data access](domain-data-access.md) |
-| Add authenticated endpoints or work with identity/access tokens | [Security, authentication and tokens](security-and-tokens.md) |
-| Adopt the RFC 8693 candidate or understand the coordinated auth redesign | [Exchange and package adoption](rfc8693-exchange.md) · [Repository coverage and review ledger](authentication-redesign-review.md) |
-| Grant direct access to Tables, Blob containers or queues | [Resource authorization and credentials](resource-access.md) |
-| Read, write or expose files | [Files and Blob storage](files-and-blob-storage.md) |
-| Publish commands, consume events or design retries | [Messaging and delivery](messaging.md) |
-| Find an implementation example and understand its limits | [Consumer patterns](consumer-patterns.md) |
-| Review a security-sensitive change or pick regression tests | [Security review and known limitations](security-review-checklist.md) |
-| Change an outbound HTTP client | [HTTP client configuration](http-clients.md) |
-| Upgrade a consumer or release a framework change | [Package releases and consumer upgrades](package-upgrades.md) |
-| Deliver an authorized implementation through review and release | [PR approval and release handoff](pr-approval-handoff.md) |
-
-For a new consumer, read architecture, security, resource access and messaging before copying a startup module. For framework work, also read the root [AGENTS.md](../AGENTS.md) and the existing package-level README for the affected module.
+<!-- tasks -->
+| Task | Rule | First check |
+| --- | --- | --- |
+| [Compose a host and register middleware](architecture-and-conventions.md#rule-architecture) | `architecture` | [IndependentRegistrationTests.cs](../tests/Niobium.Platform.Tests/IndependentRegistrationTests.cs) |
+| [Design a shared capability or provider adapter](capability-contracts.md#rule-capabilities) | `capabilities` | [MessagingCapabilityTests.cs](../tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs) |
+| [Configure container probes and telemetry](container-hosting.md#rule-containers) | `containers` | [ContainerServiceDefaultsTests.cs](../tests/Niobium.Platform.Tests/ContainerServiceDefaultsTests.cs) |
+| [Change keys or serialized contracts](model-contracts.md#rule-models) | `models` | [EntityMappingHelper.cs](../Niobium.Abstractions/EntityMappingHelper.cs) |
+| [Change domain behavior or Table writes](domain-data-access.md#rule-domains) | `domains` | [GenericDomain.cs](../Niobium.Abstractions/GenericDomain.cs) |
+| [Handle uncertain writes and HTTP failures](domain-data-access.md#rule-failures) | `failures` | [RepositoryFailureTests.cs](../tests/Niobium.Platform.Tests/RepositoryFailureTests.cs) |
+| [Authenticate and authorize a protected operation](security-and-tokens.md#rule-security) | `security` | [TokenRoleTests.cs](../tests/Niobium.Platform.Tests/TokenRoleTests.cs) |
+| [Exchange an Identity assertion for an application token](rfc8693-exchange.md#rule-exchange) | `exchange` | [ApplicationExchangeMiddlewareTests.cs](../tests/Niobium.Platform.Tests/ApplicationExchangeMiddlewareTests.cs) |
+| [Implement verified email, PIN or browser login](rfc8693-exchange.md#rule-login) | `login` | [VerifiedEmailClientTests.cs](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) |
+| [Read or conditionally create a Profile](profile-and-role-provisioning.md#rule-profile) | `profile` | [AuthoritativeProfileTests.cs](../tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs) |
+| [Provision or reconcile stored roles](profile-and-role-provisioning.md#rule-roles) | `roles` | [EntitlementProvisioningTests.cs](../tests/Niobium.Platform.Tests/EntitlementProvisioningTests.cs) |
+| [Issue direct backend grants](resource-access.md#rule-grants) | `grants` | [SignatureService.cs](../Niobium.Platform.Identity/SignatureService.cs) |
+| [Read, write or expose Blob files](files-and-blob-storage.md#rule-files) | `files` | [BoundedBlobDownloadTests.cs](../tests/Niobium.Platform.Tests/BoundedBlobDownloadTests.cs) |
+| [Scope Azure storage clients to their authority](storage-client-lifetimes.md#rule-clients) | `clients` | [StorageClientLifetimeTests.cs](../tests/Niobium.Platform.Tests/StorageClientLifetimeTests.cs) |
+| [Publish a message or route a receipt](messaging.md#rule-messaging) | `messaging` | [MessagingCapabilityTests.cs](../tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs) |
+| [Receive and acknowledge Service Bus deliveries](messaging.md#rule-settlement) | `settlement` | [MessagingCapabilityTests.cs](../tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs) |
+| [Inspect dead letters or verify evidence](messaging.md#rule-dead-letters) | `dead-letters` | [ServiceBusDeadLetterInspectorTests.cs](../tests/Niobium.Platform.Tests/ServiceBusDeadLetterInspectorTests.cs) |
+| [Publish or handle a Dapr queue callback](messaging.md#rule-dapr) | `dapr` | [DaprQueueTests.cs](../tests/Niobium.Platform.Tests/DaprQueueTests.cs) |
+| [Configure outbound HTTP and retries](http-clients.md#rule-http) | `http` | [HttpClientRedirectTests.cs](../tests/Niobium.Platform.Tests/HttpClientRedirectTests.cs) |
+| [Poll public Facebook Pages and preserve source identity](social-adapters.md#rule-facebook) | `facebook` | [FacebookReaderTests.cs](../tests/Niobium.Platform.Tests/FacebookReaderTests.cs) |
+| [Operate an isolated WhatsApp reader or sender](social-adapters.md#rule-waha) | `waha` | [WahaClientTests.cs](../tests/Niobium.Platform.Tests/WahaClientTests.cs) |
+| [Check retained WhatsApp history](social-adapters.md#rule-history) | `history` | [WahaRetainedHistoryTests.cs](../tests/Niobium.Platform.Tests/WahaRetainedHistoryTests.cs) |
+| [Review group membership or administration](social-adapters.md#rule-admin) | `admin` | [WahaGroupAdminTests.cs](../tests/Niobium.Platform.Tests/WahaGroupAdminTests.cs) |
+| [Check an existing-link invitation](social-adapters.md#rule-invitations) | `invitations` | [WahaExistingLinkInvitationTests.cs](../tests/Niobium.Platform.Tests/WahaExistingLinkInvitationTests.cs) |
+| [Build a Blazor or Fluent view](package-catalog.md#rule-channel) | `channel` | [DependencyModule.cs](../Niobium.Channel/DependencyModule.cs) |
+| [Configure speech, IoT, CAPTCHA or OpenAI](package-catalog.md#rule-integrations) | `integrations` | [DependencyModule.cs](../Niobium.Channel.Speech.Blazor/DependencyModule.cs) |
+| [Compose payments or handle a webhook](package-catalog.md#rule-payments) | `payments` | [DependencyModule.cs](../Niobium.Platform.Finance/DependencyModule.cs) |
+| [Select a notification channel or email transport](package-catalog.md#rule-notifications) | `notifications` | [SendGridAdapterTests.cs](../tests/Niobium.Platform.Tests/SendGridAdapterTests.cs) |
+| [Compare consumer implementations](consumer-patterns.md#rule-examples) | `examples` | [GenericDomain.cs](../Niobium.Abstractions/GenericDomain.cs) |
+| [Review security and negative tests](security-review-checklist.md#rule-review) | `review` | [TokenRoleTests.cs](../tests/Niobium.Platform.Tests/TokenRoleTests.cs) |
+| [Release NuGet packages or upgrade a consumer](package-upgrades.md#rule-packages) | `packages` | [WorkflowScripts.Tests.ps1](../.github/scripts/tests/WorkflowScripts.Tests.ps1) |
+| [Verify PR approval, merge and release](pr-approval-handoff.md#rule-delivery) | `delivery` | [main.yaml](../.github/workflows/main.yaml) |
+| [Update guidance and automatic reminders](development/agent-guidance.md#rule-documentation) | `documentation` | [test_documentation.py](../scripts/test_documentation.py) |
+<!-- /tasks -->
 
 ## Evidence baseline
 
-This documentation review was performed on 2026-11-08 against the default `main` branches at these commits:
+The original cross-repository review was performed on 2026-11-08 against the default `main` branches at these commits:
 
 | Repository | Inspected commit |
 | --- | --- |
@@ -64,4 +105,4 @@ The review traced host registration, HTTP entry checks, token parsing and exchan
 
 A behavior-changing PR should name the affected abstraction, the consumer flow that demonstrates it, compatibility and migration constraints, failure semantics, and the tests that support the change. Keep security decisions at their actual trust boundary. Do not promote a workaround into a framework guarantee merely because one consumer currently uses it.
 
-Documentation-only work should remain outside package project directories when it does not need to alter package contents. The existing workflow builds pull requests but gates NuGet publication away from pull-request events; release selection and merge effects are described in [package upgrades](package-upgrades.md). Do not merge, publish or deploy as an incidental part of a documentation task.
+Keep general guidance under `docs/`. Editing a packaged README selects its package and transitive dependents for the release workflow. The existing workflow builds pull requests but gates NuGet publication away from pull-request events; release selection and merge effects are described in [package upgrades](package-upgrades.md). Do not merge, publish or deploy as an incidental part of a documentation task.

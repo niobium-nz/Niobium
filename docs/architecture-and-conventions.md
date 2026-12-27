@@ -34,6 +34,12 @@ Do not create application-specific copies of Table mappers or repository impleme
 
 ## Composition: register services and install middleware
 
+<a id="rule-architecture"></a>
+
+<!-- rule:architecture -->
+Choose the correct Functions or ASP.NET Core host. Register services per collection and install middleware on the underlying builder. Verify two independent hosts and repeated registration. Enforce endpoint policy explicitly.
+<!-- /rule -->
+
 For ordinary ASP.NET Core container hosts, the explicit [container service-default profile](container-hosting.md) composes OpenTelemetry and production probes without Functions-worker registration. The generic `Niobium.Platform` and Functions-specific `Niobium.Platform.Functions` entry points have different responsibilities; select the host profile deliberately and verify the published package before adopting a new API.
 
 `Add...` registration and `Use...` pipeline installation are different operations. Calling `AddIdentity` alone does not cause Functions requests to pass through the identity middleware.
@@ -88,10 +94,14 @@ HTTP validation helpers and queue consumers can follow different failure paths. 
 
 The ASP.NET Core platform registration clears known proxy/network collections in forwarded-header options. Recommended practice: verify trusted ingress and network restrictions before treating forwarded addresses as trustworthy audit or risk signals. This is not a statement that every Functions host executes that same ASP.NET pipeline.
 
+## Azure resource naming
+
+Use the service's approved slug in `rg-niobium-<service-slug>-<env>` and its compact prefix in `<prefix>-<abbr>-<env>`. Functions packages use `<prefix>sts<env>` and application data uses `<prefix>std<env>`. Verify the consumer's `AzureWebJobsStorage` runtime endpoints in its Bicep. Follow the [pinned naming guide](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md) and check [current DevOps guidance](https://github.com/niobium-nz/Niobium.DevOps/tree/main/docs).
+
 ## Development and review workflow
 
 The framework workflow uses .NET 10 and the repository solution; inspect `global.json` and the workflow before running commands. Build/test commands are documented in [HTTP client configuration](http-clients.md) and the affected consumer's own guides. Unit tests should exercise domain decisions with fakes; adapter tests should cover real mapping, conditional writes and failures; host tests should verify middleware, principal propagation and negative authorization cases.
 
-The documentation review did not execute those suites. A future implementation PR should report commands actually run, the packages actually resolved, and skipped live-service checks. Do not mark a fake-backed test as proof of Azure authorization or message delivery.
+An implementation PR should report commands actually run, the packages actually resolved, and skipped live-service checks. Do not mark a fake-backed test as proof of Azure authorization or message delivery.
 
 Keep release, consumer upgrades and deployment explicit. Existing integration references should be upgraded coherently after publication, without redundant lower-level pins or silent local `ProjectReference` substitution. See [package upgrades](package-upgrades.md) and the [security checklist](security-review-checklist.md).

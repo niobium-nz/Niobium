@@ -1,67 +1,28 @@
 # Niobium.Channel
 
-Niobium.Channel is the core domain-driven and event-based business logic framework in the Niobium ecosystem. It provides abstractions, base classes, and services for building modular, scalable, and testable business applications in .NET and Blazor.
+Channel provides view models, commands, loading state, notifications and edit-mode services for client applications. Business domains use the contracts in Niobium.Abstractions.
 
-## What is this project about?
-- Implements channel/domain abstractions, event handling, and repository patterns for business logic.
-- Enables domain-driven design (DDD) and event-driven architecture (EDA) in your applications.
-- Used by consumer projects to rapidly implement business domains, event handlers, and data access.
+## Getting started
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET project:
-
-```
+```sh
 dotnet add package Niobium.Channel
 ```
 
-### 2. Register Services in Dependency Injection
-Add Niobium.Channel to your DI container (typically in `Program.cs` or your own module):
-
 ```csharp
 using Niobium.Channel;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddChannel();
+builder.Services.ScanAssemblyForViewModel(typeof(MyViewModel));
 ```
 
-### 3. Define Your Domain and Events
-Implement your domain logic by inheriting from Niobium.Channel base classes:
+The scan discovers concrete view models and edit providers in the chosen assembly. After building the host, call `await host.Services.InitializeAsync()` to run the registered bootstrappers.
 
-```csharp
-using Niobium.Channel;
-
-public class InvoiceDomain : ChannelDomain<Invoice, InvoiceBuilt>
-{
-    // Implement domain logic here
-}
-
-public class InvoiceBuilt : DomainEvent
-{
-    public Guid InvoiceId { get; set; }
-    // ...
-}
-```
-
-### 4. Use in Consumer Projects
-Reference Niobium.Channel in your consumer project and register your domains and event handlers:
-
-```csharp
-services.AddChannelDomain<InvoiceDomain, Invoice>();
-services.AddDomainEventHandler<InvoiceBuiltHandler, Invoice>();
-```
+`AddChannelDomain<TDomain, TEntity>` registers a domain implementing `IDomain<TEntity>` and a load command. Its domain repository is a singleton. Keep client state isolated and enforce permissions on the server.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

@@ -22,23 +22,19 @@ Add Niobium.Channel.Identity to your DI container (typically in `Program.cs`):
 ```csharp
 using Niobium.Channel.Identity;
 
-var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddIdentity(options =>
 {
-    options.App = "YourAppName";
-    // Configure additional options as needed
+    options.App = registeredApplicationId;
+    options.IDTokenHost = identityOrigin;
+    options.AccessTokenHost = applicationOrigin;
+    options.ResourceTokenHost = applicationOrigin;
+    options.TokenExchangeClientId = publicClientId;
+    options.TokenExchangeResource = registeredHttpsResource;
+    options.AccessTokenAudience = applicationAudience;
 });
 ```
 
-### 3. Use Authentication Services in Your Application
-Inject and use the provided services in your application:
-
-```csharp
-@inject IAuthenticator Authenticator
-```
-
-- `IAuthenticator` provides methods for login, logout, and authentication state.
-- Use login commands (e.g., `TOTPLoginCommand`) for advanced scenarios.
+Supply the registered application GUID and public settings from the host. Use `IAuthenticator` for a single client's session. Its base implementation has static saved token fields. A multi-user host must isolate state by principal. Use `IVerifiedIdentityAuthenticator.CompleteLoginAsync` after verified assertion acquisition. Keep the original mailbox and all eight digits for verified email. The six-digit TOTP commands serve legacy callers.
 
 ### Assertion-only clients
 
@@ -68,7 +64,7 @@ Safe-method retries, ordinary timeouts and circuit breaking retain the
 standard bounded resilience behavior. Identity credential transports,
 authentication headers and per-container option registration are unchanged.
 
-### 4. Integration with Other Niobium Packages
+### 3. Integration with Other Niobium Packages
 Niobium.Channel.Identity is designed to work seamlessly with:
 - `Niobium.Channel.Identity.Blazor` for Blazor UI integration
 - `Niobium.Channel.Profile` for user profile management
@@ -76,14 +72,8 @@ Niobium.Channel.Identity is designed to work seamlessly with:
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

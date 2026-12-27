@@ -17,73 +17,25 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.StorageTable
 ```
 
-### 2. Register Storage Table Services
-In your DI setup, use the provided dependency module:
+### 2. Register Table access
 
 ```csharp
 using Niobium.Platform.StorageTable;
-using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddDatabase(options =>
-{
-    options.FullyQualifiedDomainName = "<your-storage-account.table.core.windows.net>";
-    options.Key = "<your-storage-account-key>";
-    // Configure additional options as needed
-});
+builder.Services.AddDatabase(options =>
+    options.FullyQualifiedDomainName = "example.table.core.windows.net");
 ```
 
-### 3. Enable Resource Token Support (Optional)
-To enable SAS token issuance and resource control:
+This registers `IRepository<T>` and `IQueryableRepository<T>`. Use `RetrieveAsync(partition, row)` for a single item or `QueryAsync(partition, firstRow, lastRow, limit)` for a bounded range of trusted keys. The configured server identity needs data-plane rights.
 
-```csharp
-services.AddDatabaseResourceTokenSupport(options =>
-{
-    options.SignatureSecret = "<your-signature-secret>";
-});
-```
+### 3. Review delegated access
 
-### 4. Grant Entitlements
-- **Role-based Entitlement:**
-  ```csharp
-  services.GrantDatabaseEntitlementTo(
-      sp => "MyRole",
-      DatabasePermissions.Query,
-      sp => "MyTable",
-      sp => "<your-storage-account.table.core.windows.net>");
-  ```
-- **Personalized Entitlement:**
-  ```csharp
-  services.GrantDatabasePersonalizedEntitlementTo(
-      sp => "MyRole",
-      DatabasePermissions.Query,
-      sp => "MyTable",
-      sp => "<your-storage-account.table.core.windows.net>");
-  ```
-
-### 5. Use the Repository
-- **Query Table:**
-  ```csharp
-  var repo = serviceProvider.GetRequiredService<IQueryableRepository<MyEntity>>();
-  var results = await repo.QueryAsync(...);
-  ```
-
-## How Niobium.Platform.StorageTable is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.StorageTable to:
-- Register and use Azure Table Storage repositories via DI.
-- Secure access to tables with role-based and personalized entitlements.
-- Issue SAS tokens for controlled access to storage resources.
+The host overload `builder.AddDatabaseResourceTokenSupport()` binds Identity settings and registers Table grant support. Configure the signing account key privately under `StorageTableOptions` and install Identity middleware. Check the exact descriptor and scope. The personalized descriptor uses a user prefix and the default control does not restrict rows. See [resource controls and configuration](https://github.com/niobium-nz/Niobium/blob/main/docs/resource-access.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

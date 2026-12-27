@@ -27,21 +27,20 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDatabase(options =>
 {
     options.FullyQualifiedDomainName = "youraccount.table.core.windows.net";
-    options.Key = "your-access-key";
-    // ...other options...
+    // Server operations use DefaultAzureCredential.
 });
 ```
 
 ### 3. Use the Repository in Your Application
-Inject and use the repository in your services or components:
+For a configured server endpoint, grant the workload the required data-plane rights. A delegated client instead needs an authenticator and an authorized resource grant. Never distribute a signing key to clients.
 
 ```csharp
-@inject IRepository<MyEntity> Repository
-
-var entities = await Repository.GetAsync(100);
+// Inject IRepository<MyEntity> as repository.
+var page = await repository.GetAsync(100);
+var entity = await repository.RetrieveAsync(tenant, id);
 ```
 
-- Use `AddMemoryCachedRepository<T>()` for in-memory caching.
+- Use `AddMemoryCachedRepository<T>()` only where stale reads and the singleton lifetime are acceptable.
 - Supports advanced scenarios with custom options and authentication.
 
 ### 4. Integration with Other Niobium Packages
@@ -49,21 +48,7 @@ Niobium.Database.StorageTable is designed to work seamlessly with:
 - `Niobium.Identity` for authentication and resource tokens
 - All other Niobium.* packages
 
-## Contributing
-
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
-### Provider-neutral failure outcomes (opt-in)
+## Provider-neutral failure outcomes (opt-in)
 Configure `StorageTableOptions.ReportSemanticFailures = true` only after the
 consumer adopts the shared `RepositoryFailureException`. Existing
 `IRepository<T>` signatures and default legacy behavior remain unchanged.
@@ -87,3 +72,11 @@ unless it guarantees the actual mutation request is not retried; otherwise
 submitted failure remains uncertain. Native details are restricted diagnostics,
 not business decisions or public responses. Test the exact adapter and migrate
 each consumer before enabling the option.
+
+## Contributing
+
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

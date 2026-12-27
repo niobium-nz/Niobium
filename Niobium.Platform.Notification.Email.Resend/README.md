@@ -1,6 +1,6 @@
 # Niobium.Platform.Notification.Email.Resend
 
-Niobium.Platform.Notification.Email.Resend provides an implementation of the IEmailNotificationClient for sending emails via the Resend transactional email service. It enables .NET applications to deliver reliable, scalable, and trackable email notifications using the Resend API.
+Niobium.Platform.Notification.Email.Resend provides an implementation of the IEmailNotificationClient for sending emails via the Resend transactional email service. It submits HTML messages through the Resend API.
 
 ## What is this project about?
 - Implements ResendEmailNotificationClient for integration with the Resend email delivery platform.
@@ -17,50 +17,33 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.Notification.Email.Resend
 ```
 
-### 2. Register Resend Email Notification Client
-In your DI setup, use the provided dependency module or register the client directly:
+### 2. Configure the client
 
 ```csharp
 using Niobium.Platform.Notification.Email.Resend;
-using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddCodPlatformNotificationEmailResend(options =>
-{
-    options.ApiKey = "<your-resend-api-key>";
-    options.SenderAddress = "noreply@yourdomain.com";
-    // Configure additional options as needed
-});
+builder.AddNotification();
 ```
 
-### 3. Send Email via Resend
-- **Send Email:**
-  ```csharp
-  var emailClient = serviceProvider.GetRequiredService<IEmailNotificationClient>();
-  var result = await emailClient.SendAsync(
-      new EmailAddress { DisplayName = "Sender", Address = "noreply@yourdomain.com" },
-      new[] { "recipient@example.com" },
-      "Subject",
-      "Body HTML",
-      cancellationToken);
-  ```
+The host overload binds `ResendServiceOptions` and selects the development client in development. Set `GlobalAPIKey` or configure `DomainScopedAPIKeys` in private server configuration. The adapter looks up the normalized sender domain first, then falls back to the global key. The service collection overload `services.AddNotification(configure)` registers the provider directly.
 
-## How Niobium.Platform.Notification.Email.Resend is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.Notification.Email.Resend to:
-- Register the Resend email client via DI for production email delivery.
-- Send transactional and notification emails using the Resend API.
-- Leverage Resend's deliverability, analytics, and scalability features.
+### 3. Submit an email
+
+```csharp
+using Niobium.Platform.Notification.Email;
+
+// Inject IEmailNotificationClient as emailClient.
+var from = new EmailAddress { DisplayName = "Sender", Address = "sender@example.com" };
+bool accepted = await emailClient.SendAsync(from, new[] { "recipient@example.com" },
+    "Subject", "Body HTML", cancellationToken);
+```
+
+The provider client registers standard HTTP resilience and logs the success response body. Review retry ownership and logging before sending sensitive or durable work. Successful submission alone cannot establish delivery. See [HTTP policy](https://github.com/niobium-nz/Niobium/blob/main/docs/http-clients.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

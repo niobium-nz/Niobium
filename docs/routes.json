@@ -1,0 +1,266 @@
+[
+  {
+    "id": "architecture",
+    "title": "Compose a host and register middleware",
+    "guide": "architecture-and-conventions.md",
+    "terms": ["architecture", "dependency injection", "middleware", "Functions", "ASP.NET Core", "AddPlatform", "registration lifetime", "DependencyModule", "host composition", "pipeline registration", "Azure naming", "resource naming"],
+    "paths": ["Niobium.Platform/*", "Niobium.Platform.Functions/*", "*/DependencyModule.cs", "*IServiceCollectionExtensions.cs", "Niobium.Abstractions/*", ".editorconfig", "global.json", "Niobium.slnx", "AGENTS.md", "README.md", "tests/*/*.csproj"],
+    "tests": ["tests/Niobium.Platform.Tests/IndependentRegistrationTests.cs", "Niobium.Platform.Functions/DependencyModule.cs"]
+  },
+  {
+    "id": "capabilities",
+    "title": "Design a shared capability or provider adapter",
+    "guide": "capability-contracts.md",
+    "terms": ["capability", "capabilities", "provider adapter", "provider DTO", "shared contract", "vendor", "infrastructure adapter", "provider neutral", "new interface", "provider specific"],
+    "paths": ["Niobium.SNS/*", "Niobium.Device/*", "Niobium.Messaging/I*.cs", "Niobium.File/I*.cs", "Niobium.Profile/I*.cs", "Niobium.*/*.csproj"],
+    "tests": ["tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs", "tests/Niobium.Platform.Tests/PublicFacebookProviderTests.cs"]
+  },
+  {
+    "id": "containers",
+    "title": "Configure container probes and telemetry",
+    "guide": "container-hosting.md",
+    "terms": ["Container Apps", "container hosting", "container defaults", "Podman", "liveness", "readiness", "health checks", "telemetry", "OpenTelemetry", "OTLP", "Azure Monitor", "probes", "AddContainerServiceDefaults", "MapContainerHealthEndpoints"],
+    "paths": ["Niobium.Platform/Container*", "Niobium.Platform/ServiceDefaults*", "Niobium.Platform/Analytics/*", "docs/evidence/container*"],
+    "tests": ["tests/Niobium.Platform.Tests/ContainerServiceDefaultsTests.cs", "tests/Niobium.Platform.Tests/ContainerTelemetryTests.cs"]
+  },
+  {
+    "id": "models",
+    "title": "Change keys or serialized contracts",
+    "guide": "model-contracts.md",
+    "terms": ["model", "entity key", "EntityKey", "partition key", "row key", "Table model", "serialization", "JSON", "wire format", "fingerprint", "schema", "blob path", "key mapping", "storage key"],
+    "paths": ["Niobium.Abstractions/Entity*", "Niobium.Abstractions/StorageKey*", "Niobium.Helper/Json*", "Niobium.Database.StorageTable/*Entity*", "Niobium.Platform/Cache.cs", "Niobium.Platform.Identity/Role*.cs", "Niobium.Platform.Identity/Profile.cs", "Niobium.Platform.Notification/OpenID.cs", "Niobium.Finance/*"],
+    "tests": ["Niobium.Abstractions/EntityMappingHelper.cs", "Niobium.Database.StorageTable/DBEntityHelper.cs"]
+  },
+  {
+    "id": "domains",
+    "title": "Change domain behavior or Table writes",
+    "guide": "domain-data-access.md",
+    "terms": ["domain", "domains", "GenericDomain", "IRepository", "repository", "ETag", "Azure Table", "StorageTable", "Table storage", "conditional write", "upsert", "data access", "domain event", "force save", "concurrency"],
+    "paths": ["Niobium.Abstractions/*Domain*", "Niobium.Abstractions/*Repository*", "Niobium.Abstractions/IFlow.cs", "Niobium.Database.StorageTable/*", "Niobium.Platform.StorageTable/*", "Niobium.Platform/*Repository*", "Niobium.Platform/*Cache*"],
+    "tests": ["Niobium.Abstractions/GenericDomain.cs", "Niobium.Database.StorageTable/CloudTableRepository.cs", "tests/Niobium.Platform.Tests/RepositoryFailureTests.cs"]
+  },
+  {
+    "id": "failures",
+    "title": "Handle uncertain writes and HTTP failures",
+    "guide": "domain-data-access.md",
+    "terms": ["RepositoryFailureException", "ReportSemanticFailures", "semantic failures", "PossiblyCommitted", "write outcome", "storage failure", "repository failures", "HTTP boundary", "error handling", "503", "uncertain write"],
+    "paths": ["*RepositoryFailure*", "*StorageTableFailure*", "*CloudTableRepository*", "*StorageTableOptions*", "*ErrorHandlingMiddleware*", "*FunctionMiddlewareAdaptor*", "Niobium.Platform/Http*Result.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/RepositoryFailureTests.cs", "tests/Niobium.Platform.Tests/RepositoryHttpBoundaryTests.cs"]
+  },
+  {
+    "id": "security",
+    "title": "Authenticate and authorize a protected operation",
+    "guide": "security-and-tokens.md",
+    "terms": ["authentication", "authorization", "access token", "identity", "bearer", "JWT", "roles", "tenant", "issuer", "audience", "principal", "claims", "logout", "token cache", "enforce permission"],
+    "paths": ["Niobium.Platform.Identity/*", "Niobium.Identity/*", "Niobium.Channel.Identity*/*", "Niobium.Abstractions/*Permission*", "Niobium.Helper/*Claims*", "Niobium.Helper/*RSA*", "Niobium.Helper/AES.cs", "Niobium.Helper/SignatureHelper.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/TokenRoleTests.cs", "tests/Niobium.Platform.Tests/ApplicationExchangeMiddlewareTests.cs"]
+  },
+  {
+    "id": "exchange",
+    "title": "Exchange an Identity assertion for an application token",
+    "guide": "rfc8693-exchange.md",
+    "terms": ["RFC 8693", "RFC8693", "OAuth", "token exchange", "application exchange", "TokenExchange", "Identity assertion", "eligibility", "invalid_grant", "invalid_request", "TokenExchangeApplicationIds", "subject token", "client ID", "/token"],
+    "paths": ["*TokenExchange*", "*AccessTokenMiddleware*", "*ApplicationExchange*", "*IdentityServiceOptions*", "*PrincipalParser.cs", "*BearerTokenBuilder.cs", "Niobium.Channel.Identity/IdentityService.cs", "Niobium.Identity/Constants.cs", "docs/authentication-redesign-review.md"],
+    "tests": ["tests/Niobium.Platform.Tests/ApplicationExchangeMiddlewareTests.cs", "tests/Niobium.Platform.Tests/TokenExchangeTests.cs"]
+  },
+  {
+    "id": "login",
+    "title": "Implement verified email, PIN or browser login",
+    "guide": "rfc8693-exchange.md",
+    "terms": ["login", "verified email", "email challenge", "challenge client", "PIN", "Blazor identity", "browser session", "remember me", "logout", "credential transport", "authentication state", "session renewal", "IdentityService", "DefaultAuthenticator"],
+    "paths": ["Niobium.Channel.Identity*/*", "Niobium.Identity/*Authenticator*", "Niobium.Identity/*Login*", "Niobium.Identity/*Authentication*", "Niobium.Identity/*Credential*"],
+    "tests": ["tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs", "tests/Niobium.Platform.Tests/PlatformApiResilienceTests.cs"]
+  },
+  {
+    "id": "profile",
+    "title": "Read or conditionally create a Profile",
+    "guide": "profile-and-role-provisioning.md",
+    "terms": ["Profile", "IAuthoritativeProfileService", "first registration", "ProfileWorkloadTokenSource", "WorkloadIdentityClientId", "service principal", "authoritative read", "CreateIfAbsentAsync"],
+    "paths": ["Niobium.Profile/*", "Niobium.Platform.Profile/*", "Niobium.Channel.Profile/*", "Niobium.Platform.Identity/*Profile*", "*Profile*Tests.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs", "tests/Niobium.Platform.Tests/BrowserProfileOptionIntegrationTests.cs"]
+  },
+  {
+    "id": "roles",
+    "title": "Provision or reconcile stored roles",
+    "guide": "profile-and-role-provisioning.md",
+    "terms": ["role provisioning", "entitlement provisioning", "stored roles", "role assignment", "assign role", "revoke role", "RoleMembershipDomain", "AddEntitlementProvisioning", "reconcile role", "actor authority"],
+    "paths": ["*EntitlementProvisioning*", "Niobium.Platform.Identity/Role*", "*CurrentActorStoredRoleMembership*"],
+    "tests": ["tests/Niobium.Platform.Tests/EntitlementProvisioningTests.cs"]
+  },
+  {
+    "id": "grants",
+    "title": "Issue direct backend grants",
+    "guide": "resource-access.md",
+    "terms": ["SAS", "resource token", "resource access", "resource grant", "entitlement", "entitlements", "grant", "grants", "StorageSignature", "ownership control", "rsas", "signing account"],
+    "paths": ["Niobium.Platform.StorageTable/*", "Niobium.Platform.Blob/*", "Niobium.Platform.ServiceBus/*", "Niobium.Platform.Speech/*", "*EntitlementDescriptor*", "*EntitlementStore*", "*ResourceControl*", "*Signature*", "*ResourceToken*", "*Permission*", "*ResourceType*", "*StorageControl*", "*Entitlements.cs", "*Entitlement.cs"],
+    "tests": ["Niobium.Platform.Identity/SignatureService.cs", "Niobium.Platform.StorageTable/DefaultTableControl.cs", "Niobium.Platform.Blob/DefaultBlobControl.cs"]
+  },
+  {
+    "id": "files",
+    "title": "Read, write or expose Blob files",
+    "guide": "files-and-blob-storage.md",
+    "terms": ["blob", "blob storage", "file access", "file service", "IFileService", "CloudBlobRepository", "file reference", "stream", "MaximumDownloadBytes", "bounded download", "container SAS", "createIfNotExist"],
+    "paths": ["Niobium.File/*", "Niobium.File.Blob/*", "Niobium.Platform.Blob/*", "*BoundedBlob*"],
+    "tests": ["tests/Niobium.Platform.Tests/BoundedBlobDownloadTests.cs", "tests/Niobium.Platform.Tests/StorageClientLifetimeTests.cs"]
+  },
+  {
+    "id": "clients",
+    "title": "Scope Azure storage clients to their authority",
+    "guide": "storage-client-lifetimes.md",
+    "terms": ["storage client", "client lifetime", "client cache", "AzureTableClientFactory", "AzureBlobClientFactory", "delegated client", "credential cache", "SDK client", "workload identity"],
+    "paths": ["*Azure*ClientFactory*", "*StorageClientLifetime*", "*StorageBlobOptions*", "*StorageTableOptions*"],
+    "tests": ["tests/Niobium.Platform.Tests/StorageClientLifetimeTests.cs"]
+  },
+  {
+    "id": "messaging",
+    "title": "Publish a message or route a receipt",
+    "guide": "messaging.md",
+    "terms": ["messaging", "queue", "queues", "Service Bus", "ServiceBus", "message ID", "delivery receipt", "publish message", "broker", "settlement", "message routing", "consumer", "outbox", "IMessagePublisher"],
+    "paths": ["Niobium.Messaging/*", "Niobium.Messaging.ServiceBus/*", "Niobium.Platform.ServiceBus/*", "*MessagingCapability*", "*ServiceBus*Tests*"],
+    "tests": ["tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs", "tests/Niobium.Platform.Tests/ServiceBusClientLifetimeTests.cs"]
+  },
+  {
+    "id": "settlement",
+    "title": "Receive and acknowledge Service Bus deliveries",
+    "guide": "messaging.md",
+    "terms": ["manual receive", "IManualMessagingReceiver", "DequeueAsync", "ReceiveAsync", "acknowledgement", "settlement", "MessageDelivery", "Service Bus client", "Service Bus lifetime", "delivery handle"],
+    "paths": ["*IManualMessagingReceiver*", "*ServiceBusQueueBroker*", "*AuthenticationBasedQueueFactory*", "*DevelopmentMessagingBroker*", "*MessagingEntry*"],
+    "tests": ["tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs", "tests/Niobium.Platform.Tests/ServiceBusClientLifetimeTests.cs"]
+  },
+  {
+    "id": "dead-letters",
+    "title": "Inspect dead letters or verify evidence",
+    "guide": "messaging.md",
+    "terms": ["dead letter", "dead letters", "deadletter", "DLQ", "evidence reference", "IDeadLetterInspector", "IDeadLetterEvidenceReader", "dead lettering"],
+    "paths": ["*DeadLetter*"],
+    "tests": ["tests/Niobium.Platform.Tests/ServiceBusDeadLetterInspectorTests.cs"]
+  },
+  {
+    "id": "dapr",
+    "title": "Publish or handle a Dapr queue callback",
+    "guide": "messaging.md",
+    "terms": ["Dapr", "CloudEvent", "MapDaprQueue", "DaprQueue", "publisher pair", "sidecar", "Dapr subscription"],
+    "paths": ["Niobium.Messaging.Dapr/*", "*Dapr*Tests*"],
+    "tests": ["tests/Niobium.Platform.Tests/DaprQueueTests.cs", "tests/Niobium.Platform.Tests/DaprPublisherSourceTests.cs"]
+  },
+  {
+    "id": "http",
+    "title": "Configure outbound HTTP and retries",
+    "guide": "http-clients.md",
+    "terms": ["HTTP client", "HttpClient", "redirect", "redirects", "ConfigureAutoRedirect", "HTTP resilience", "retry policy", "unsafe methods", "Platform API", "outbound HTTP", "transport"],
+    "paths": ["*HttpClient*", "*HttpHandler*", "*PlatformApiResilience*", "*IdentityCredentialTransport*", "Niobium.Platform/*Proxy*", "Niobium.Channel.Identity/DependencyModule.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/HttpClientRedirectTests.cs", "tests/Niobium.Platform.Tests/PlatformApiResilienceTests.cs"]
+  },
+  {
+    "id": "facebook",
+    "title": "Poll public Facebook Pages and preserve source identity",
+    "guide": "social-adapters.md",
+    "terms": ["Facebook", "public Page", "social feed", "SNS", "ScrapeCreators", "LurkAPI", "FacebookPageProvider", "PageReader", "photo download"],
+    "paths": ["Niobium.SNS/*", "Niobium.SNS.Facebook/*", "Niobium.Facebook.ScrapeCreators/*", "*Facebook*Tests*"],
+    "tests": ["tests/Niobium.Platform.Tests/FacebookReaderTests.cs", "tests/Niobium.Platform.Tests/PublicFacebookProviderTests.cs"]
+  },
+  {
+    "id": "waha",
+    "title": "Operate an isolated WhatsApp reader or sender",
+    "guide": "social-adapters.md",
+    "terms": ["WAHA", "WhatsApp", "NOWEB", "reader session", "WahaSender", "WahaReader", "QR code", "session evidence", "provider receipt", "social sender"],
+    "paths": ["Niobium.WhatsApp.Waha/*", "*Waha*Tests*", "docs/development/waha-*", "Niobium.SNS/SocialContracts.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/WahaClientTests.cs", "tests/Niobium.Platform.Tests/WahaReceiptTests.cs", "tests/Niobium.Platform.Tests/WahaReaderSessionEvidenceTests.cs"]
+  },
+  {
+    "id": "history",
+    "title": "Check retained WhatsApp history",
+    "guide": "social-adapters.md",
+    "terms": ["retained history", "retained reader", "outbound identity", "retained messages", "WahaRetainedHistory", "history recovery"],
+    "paths": ["*WahaRetained*", "*WahaUnified*", "docs/development/waha-*history*"],
+    "tests": ["tests/Niobium.Platform.Tests/WahaRetainedHistoryTests.cs", "tests/Niobium.Platform.Tests/WahaUnifiedCapabilityTests.cs"]
+  },
+  {
+    "id": "admin",
+    "title": "Review group membership or administration",
+    "guide": "social-adapters.md",
+    "terms": ["group admin", "group administration", "group membership", "participant", "participants", "join request", "WahaGroupAdmin"],
+    "paths": ["*WahaGroupAdmin*"],
+    "tests": ["tests/Niobium.Platform.Tests/WahaGroupAdminTests.cs"]
+  },
+  {
+    "id": "invitations",
+    "title": "Check an existing-link invitation",
+    "guide": "social-adapters.md",
+    "terms": ["invitation", "invitations", "existing link invitation", "invite code", "WahaExistingLinkInvitation", "private invite"],
+    "paths": ["*WahaExistingLink*", "*WahaUnified*", "docs/development/waha-*invitation*"],
+    "tests": ["tests/Niobium.Platform.Tests/WahaExistingLinkInvitationTests.cs", "tests/Niobium.Platform.Tests/WahaUnifiedCapabilityTests.cs"]
+  },
+  {
+    "id": "channel",
+    "title": "Build a Blazor or Fluent view",
+    "guide": "package-catalog.md",
+    "terms": ["Blazor", "Fluent UI", "Channel", "view model", "BaseViewModel", "navigation", "Razor", "CardDisplayView", "StackEditView"],
+    "paths": ["Niobium.Channel/*", "Niobium.Channel.Blazor/*", "Niobium.Channel.Blazor.Fluent/*"],
+    "tests": ["Niobium.Channel/DependencyModule.cs", "Niobium.Channel.Blazor.Fluent/ViewModelComponentBase.cs"]
+  },
+  {
+    "id": "integrations",
+    "title": "Configure speech, IoT, CAPTCHA or OpenAI",
+    "guide": "package-catalog.md",
+    "terms": ["speech", "speech recognition", "IoT", "IoT Hub", "device command", "IIoTCommander", "CAPTCHA", "reCAPTCHA", "OpenAI", "visitor risk"],
+    "paths": ["Niobium.Channel.Speech*/*", "Niobium.Platform.Speech/*", "Niobium.Device*/*", "Niobium.Platform.Captcha.ReCaptcha/*", "Niobium.Platform.OpenAI/*"],
+    "tests": ["Niobium.Channel.Speech.Blazor/DependencyModule.cs", "Niobium.Device.IoTHub/AzureIoTHubCommander.cs", "Niobium.Platform.Captcha.ReCaptcha/DependencyModule.cs", "Niobium.Platform.OpenAI/DependencyModule.cs"]
+  },
+  {
+    "id": "payments",
+    "title": "Compose payments or handle a webhook",
+    "guide": "package-catalog.md",
+    "terms": ["finance", "payment", "payments", "Stripe", "charge", "webhook", "refund", "transaction", "currency", "accounting"],
+    "paths": ["Niobium.Finance/*", "Niobium.Platform.Finance*/*", "Niobium.Abstractions/Transaction*"],
+    "tests": ["Niobium.Platform.Finance/DependencyModule.cs", "Niobium.Platform.Finance.Stripe/StripePaymentProcessor.cs"]
+  },
+  {
+    "id": "notifications",
+    "title": "Select a notification channel or email transport",
+    "guide": "package-catalog.md",
+    "terms": ["notification", "notifications", "email transport", "email client", "Resend", "SendGrid", "push notification", "Firebase", "APNs", "SMS", "Apple push", "IEmailNotificationClient"],
+    "paths": ["Niobium.Platform.Notification*/*", "*SendGrid*Tests*"],
+    "tests": ["tests/Niobium.Platform.Tests/SendGridAdapterTests.cs", "Niobium.Platform.Notification/NotificationService.cs", "Niobium.Platform.Notification.Email.Resend/DependencyModule.cs"]
+  },
+  {
+    "id": "examples",
+    "title": "Compare consumer implementations",
+    "guide": "consumer-patterns.md",
+    "terms": ["consumer examples", "consumer patterns", "Store", "Invoicing", "Notification service", "durable notification", "example"],
+    "paths": ["docs/consumer-patterns.md"],
+    "tests": ["Niobium.Abstractions/GenericDomain.cs", "Niobium.Messaging/EventMessagingBroker.cs"]
+  },
+  {
+    "id": "review",
+    "title": "Review security and negative tests",
+    "guide": "security-review-checklist.md",
+    "terms": ["security", "security review", "trust boundary", "negative tests", "threat model", "privacy", "credentials", "redaction", "logging"],
+    "paths": ["Niobium.Helper/*", "Niobium.Platform/Logger.cs", "Niobium.Platform/ErrorHandlingMiddleware.cs", "*Authenticator.cs", "*ResourceControl.cs"],
+    "tests": ["tests/Niobium.Platform.Tests/TokenRoleTests.cs", "tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs", "tests/Niobium.Platform.Tests/RepositoryHttpBoundaryTests.cs"]
+  },
+  {
+    "id": "packages",
+    "title": "Release NuGet packages or upgrade a consumer",
+    "guide": "package-upgrades.md",
+    "terms": ["NuGet", "release", "publish", "publication", "package upgrade", "package reference", "dependency graph", "version floor", "restore", "packaging", "workflow", "package versions", "consumer upgrade"],
+    "paths": [".github/*", "*.csproj", "Niobium.slnx", "global.json", "Niobium.*/README.md"],
+    "tests": [".github/scripts/tests/WorkflowScripts.Tests.ps1", ".github/workflows/main.yaml"]
+  },
+  {
+    "id": "delivery",
+    "title": "Verify PR approval, merge and release",
+    "guide": "pr-approval-handoff.md",
+    "terms": ["PR", "pull request", "approval", "handoff", "merge", "release handoff", "independent review", "5he11", "publication", "delivery process"],
+    "paths": ["AGENTS.md", ".github/workflows/*", ".github/scripts/Publish*"],
+    "tests": [".github/workflows/main.yaml", ".github/scripts/tests/WorkflowScripts.Tests.ps1"]
+  },
+  {
+    "id": "documentation",
+    "title": "Update guidance and automatic reminders",
+    "guide": "development/agent-guidance.md",
+    "terms": ["documentation", "AGENTS.md", "routing rules", "doc index", "agent guidance", "context hook", "documentation routes"],
+    "paths": ["AGENTS.md", ".codex/hooks.json", "scripts/doc_context.py", "scripts/generate_docs.py", "docs/routes.json", "docs/README.md", "docs/development/project-inventory.md"],
+    "tests": ["scripts/test_documentation.py"]
+  }
+]

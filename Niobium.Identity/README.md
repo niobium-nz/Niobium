@@ -26,19 +26,15 @@ var identity = IdentityHelper.BuildIdentity(appGuid, "user@example.com");
 var isValid = IdentityHelper.TryParseAppAndUserName(identity, out var app, out var username);
 ```
 
+This helper formats an identity string. It performs no authentication. Use `TokenExchangeProtocol` for the shared application exchange and the Channel typed challenge client for standalone Identity verified email. The six-digit TOTP helper belongs to the legacy protocol.
+
 ### 3. Integrate with Other Niobium Packages
 Niobium.Identity is automatically referenced by Niobium.Channel.Identity and other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts and helpers.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

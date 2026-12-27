@@ -1,5 +1,7 @@
 # Unified opt-in retained history and existing-link invitation candidate
 
+> Historical source review. For current registrations and authority boundaries, see [social adapters](../social-adapters.md). Release and live acceptance require separate evidence.
+
 This is a source-only follow-on draft, not a merge or NuGet release of the
 pending four-adapter candidate. Its exact base is
 [91c778f](https://github.com/niobium-nz/Niobium/commit/91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4),

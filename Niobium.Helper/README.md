@@ -22,9 +22,11 @@ Use the provided helpers for cryptography and utility operations:
 ```csharp
 using Niobium;
 
-using var rsa = new RSAHelper(RSAType.RSA2, isOpenSSL: true, privateKey: "...", publicKey: "...");
-string signature = rsa.Sign("data");
-bool isValid = rsa.Verify("data", signature);
+// Use separate instances for the existing private and public key formats.
+using var signer = new RSAHelper(RSAType.RSA2, isOpenSSL: true, privateKey: privateKey);
+using var verifier = new RSAHelper(RSAType.RSA2, isOpenSSL: true, publicKey: publicKey);
+string signature = signer.Sign("data");
+bool isValid = verifier.Verify("data", signature);
 ```
 
 ### 3. Integrate with Other Niobium Packages
@@ -32,14 +34,8 @@ Niobium.Helper is automatically referenced by Niobium.Channel and other Niobium.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

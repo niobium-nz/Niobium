@@ -17,45 +17,28 @@ Add the package to your .NET project:
 dotnet add package Niobium.File.Blob
 ```
 
-### 2. Register Services in Dependency Injection
-In your `Program.cs` or `Startup.cs`:
+### 2. Configure a server endpoint
 
 ```csharp
 using Niobium.File.Blob;
 
-builder.Services.AddBlobFileStorage(options =>
+builder.Services.AddFile(options =>
 {
-    options.ConnectionString = "<your-azure-blob-connection-string>";
-    options.ContainerName = "mycontainer";
+    options.FullyQualifiedDomainName = "example.blob.core.windows.net";
+    options.MaximumDownloadBytes = 1024 * 1024;
 });
 ```
 
-### 3. Use File Storage Services in Your Application
+The limit is per buffered read. The default is unlimited. The configured server path uses `DefaultAzureCredential`.
 
-```csharp
-using Niobium.File;
+### 3. Use the file service
 
-public class MyService
-{
-    private readonly IFileStorage _fileStorage;
-    public MyService(IFileStorage fileStorage)
-    {
-        _fileStorage = fileStorage;
-    }
-    // Use _fileStorage to upload/download files
-}
-```
+Inject `IFileService`. The partition is the container, and individual blob operations preserve a leading slash on names. Dispose returned streams. A delegated client needs a provisioned container and `createIfNotExist: false` on Get, List, Put and Delete. The standard delegated grant covers the container. A filename prefix cannot isolate tenants. See [file access](https://github.com/niobium-nz/Niobium/blob/main/docs/files-and-blob-storage.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

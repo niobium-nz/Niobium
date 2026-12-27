@@ -1,6 +1,6 @@
 # Niobium.Channel.Blazor
 
-Niobium.Channel.Blazor provides Blazor-specific integration for the Niobium framework, enabling seamless navigation, browser utilities, and platform services for Blazor WebAssembly and Server applications. It is designed to be used alongside other Niobium.* packages to build modern, modular, and scalable business applications.
+Niobium.Channel.Blazor provides Blazor-specific integration for the Niobium framework, enabling seamless navigation, browser utilities, and platform services for Blazor WebAssembly applications. It is designed to be used alongside other Niobium.* packages to build modern, modular, and scalable business applications.
 
 ## What is this project about?
 - Supplies Blazor-specific services such as navigation (`INavigator`), browser detection (`IBrowser`), and platform integration.
@@ -34,6 +34,8 @@ Inject and use the provided services in your Blazor components:
 @inject IBrowser Browser
 ```
 
+The registration expects an in-process JavaScript runtime. Import `Niobium.Channel` for the interfaces.
+
 - `INavigator` provides navigation and query string utilities for Blazor.
 - `IBrowser` provides browser/user agent detection and localization utilities.
 
@@ -45,14 +47,8 @@ Niobium.Channel.Blazor is designed to work seamlessly with:
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

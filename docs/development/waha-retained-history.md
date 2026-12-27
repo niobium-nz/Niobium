@@ -1,5 +1,7 @@
 # Retained NOWEB history candidate (Intelliman #21 / #20)
 
+> Historical source review. For current registrations and authority boundaries, see [social adapters](../social-adapters.md). Release and live acceptance require separate evidence.
+
 Pin: WAHA Core NOWEB 2026.11.1 source
 [985aa2de9cadd2eb9320418b669da98ed69fba30](https://github.com/devlikeapro/waha/tree/985aa2de9cadd2eb9320418b669da98ed69fba30).
 The [GET chat messages controller](https://github.com/devlikeapro/waha/blob/985aa2de9cadd2eb9320418b669da98ed69fba30/src/api/chats.controller.ts#L126-L145)

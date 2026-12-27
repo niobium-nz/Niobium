@@ -1,63 +1,38 @@
 # Niobium.Channel.Identity.Blazor
 
-Niobium.Channel.Identity.Blazor provides Blazor UI integration for the Niobium identity and authentication framework. It delivers ready-to-use Blazor components, view models, and helpers for secure, user-friendly login and authentication flows in Blazor WebAssembly and Server applications.
+Use `AddIdentityBlazor` to connect a Blazor WebAssembly app to the Channel identity client and browser authentication state. The singleton registration assumes a single browser user. Keep multi-user server sessions isolated.
 
-## What is this project about?
-- Implements Blazor components for email, TOTP, and passwordless login experiences.
-- Supplies view models and helpers for authentication, navigation, and state management.
-- Used by consumer projects to enable modern, secure login UIs and integrate with Niobium's identity services.
+## Getting started
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your Blazor project:
-
-```
+```sh
 dotnet add package Niobium.Channel.Identity.Blazor
 ```
-
-### 2. Register Services in Dependency Injection
-Add Niobium.Channel.Identity.Blazor to your DI container (typically in `Program.cs`):
 
 ```csharp
 using Niobium.Channel.Identity.Blazor;
 
-var builder = WebAssemblyHostBuilder.CreateDefault(args);
-builder.Services.AddChannelIdentityBlazor();
+builder.Services.AddIdentityBlazor(options =>
+{
+    options.App = registeredApplicationId;
+    options.IDTokenHost = identityOrigin;
+    options.AccessTokenHost = applicationOrigin;
+    options.ResourceTokenHost = applicationOrigin;
+    options.TokenExchangeClientId = publicClientId;
+    options.TokenExchangeResource = registeredHttpsResource;
+    options.AccessTokenAudience = applicationAudience;
+});
 ```
 
-### 3. Use Login Components in Your Blazor Pages
-Import the namespace in your `_Imports.razor`:
+Use a registered application GUID, trusted HTTPS origins and the matching service configuration. The registration sets browser redirect and cache restrictions. Remembered tokens are held in JavaScript-accessible storage. Protect the origin and test logout and account switching.
 
-```razor
-@using Niobium.Channel.Identity.Blazor
-```
+## Choose the login protocol
 
-Add the login component to your page:
-
-```razor
-<EmailLogin />
-```
-
-- `EmailLogin` provides a two-step email/OTP login experience.
-- `RedirectToLogin` can be used to redirect unauthenticated users to the login page.
-
-### 4. Integration with Other Niobium Packages
-Niobium.Channel.Identity.Blazor is designed to work seamlessly with:
-- `Niobium.Channel.Identity` for backend authentication
-- `Niobium.Channel.Blazor` for navigation and platform services
-- All other Niobium.* packages
+The legacy `EmailLogin` component implements six-digit TOTP. For standalone Identity verified email, implement a service-owned page using `IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>`. Preserve the mailbox, challenge ID and eight digits. Pass the resulting assertion to `IVerifiedIdentityAuthenticator.CompleteLoginAsync`. See the [exchange and client guide](https://github.com/niobium-nz/Niobium/blob/main/docs/rfc8693-exchange.md). Route visibility does not establish backend authorization.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

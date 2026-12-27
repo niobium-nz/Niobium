@@ -9,6 +9,12 @@ examples use the shared review baseline.
 
 ## What is shared and what is application policy
 
+<a id="rule-examples"></a>
+
+<!-- rule:examples -->
+Use pinned Store, Notification and Invoicing examples to identify ownership and failure boundaries. Check current consumer code, deployed policy and resolved packages before reusing any pattern.
+<!-- /rule -->
+
 All three applications demonstrate separation between contracts, Core domains/flows and a Functions host. They use framework repositories and typed messaging rather than putting every backend operation in an HTTP trigger. Their authority models and delivery guarantees are not identical.
 
 | Concern | Store | Notification | Invoicing |

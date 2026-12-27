@@ -6,6 +6,12 @@ Use the source observations below to scope separate implementation work. First r
 
 ## Review gates for a new feature
 
+<a id="rule-review"></a>
+
+<!-- rule:review -->
+Trace trust from the entry point to every side effect. Test denied access, tenant isolation, uncertain writes and redelivery. Redact sensitive evidence. Separate synthetic regression results from deployed authorization and infrastructure evidence.
+<!-- /rule -->
+
 | Gate | Evidence required before release |
 | --- | --- |
 | Authority | Identify anonymous, user-delegated, trusted-service or possession-based entry points. Name the enforcing component and negative tests. |
@@ -40,7 +46,7 @@ See [security and tokens](security-and-tokens.md) and [resource access](resource
 
 | Observation | Required follow-up / regression cases |
 | --- | --- |
-| [DefaultAuthenticator](../Niobium.Channel.Identity/DefaultAuthenticator.cs) has static saved ID/access token strings and an instance signature dictionary; clearing paths depend on saved-token comparisons. | Test two principals/tenants, remembered and non-remembered login, logout, reload and account switch in one process. Verify ID token, access token and resource signatures are independently cleared/isolated. Do not use this state model unchanged in a multi-user server. |
+| [DefaultAuthenticator](../Niobium.Channel.Identity/DefaultAuthenticator.cs) has static saved ID/access token strings and an instance signature dictionary; current logout explicitly clears non-remembered state. See [session restoration](security-and-tokens.md#client-side-token-state). | Test two principals/tenants, remembered and non-remembered login, logout, reload and account switch in one process. Verify ID token, access token and resource signatures are independently cleared/isolated. Do not use this state model unchanged in a multi-user server. |
 | [Blazor authenticator](../Niobium.Channel.Identity.Blazor/LocalStorageAuthenticator.cs) persists credentials in JavaScript-accessible storage. | Review script/content trust and shared-origin applications. Test cleanup across account switch and reload. UI authentication state does not replace server validation. |
 | Historical Table/Blob and Service Bus adapter SDK-client caches lacked authority dimensions. Current source implements [host-owned Table/Blob clients and operation-owned delegated clients](storage-client-lifetimes.md), and [per-host Service Bus connections with operation-owned delegated clients](messaging.md#azure-service-bus-client-lifetime-and-delegated-authority). | Retain regression cases for actual consumer package versions: re-evaluated permissions and authenticator token retrieval (including a cached valid signature, not a guaranteed new mint), identical resource names in different accounts/namespaces, two principals, changed permissions, parallel calls and release ownership. Synthetic provider-client construction tests are not hosted authorization proof; the separate authenticator state remains a concern. |
 | Dependency module and pipeline registration must not leak across hosts. | Construct two separate service collections/hosts in one process and resolve expected services, options and middleware from both. Repeated calls on each host must not duplicate the registration. Test remaining static caches and legacy global option accessors separately; do not make business domains singleton as a workaround. |
@@ -85,4 +91,4 @@ Verify backend data-plane RBAC, queue rule rights, network ingress/egress and ac
 
 Log non-sensitive correlation identifiers, outcome categories and timing rather than access/ID tokens, SAS URLs, private message bodies or invoice-link tokens. Review [error payloads/logging](../Niobium.Platform/ErrorHandlingMiddleware.cs), development broker logs, provider errors and query-string telemetry together. Do not put production credentials or user data into test fixtures or PR evidence.
 
-For a follow-up PR, record the baseline package/source, minimal synthetic reproduction, failing test, fix location, compatibility and migration implications, tests actually run, remaining limitations and required consumer release. Keep package publication and deployment separately approved; [package upgrades](package-upgrades.md) explains why a source merge does not update already installed consumers.
+For a follow-up PR, record the baseline package/source, minimal synthetic reproduction, failing test, fix location, compatibility and migration implications, tests actually run, remaining limitations and required consumer release. Follow the [authorized release handoff](pr-approval-handoff.md) and respect the deployment scope. [Package upgrades](package-upgrades.md) explains why a source merge does not update already installed consumers.

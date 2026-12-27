@@ -16,6 +16,12 @@ when an existing package or referenced project already provides the assembly.
 
 ## How release propagation works
 
+<a id="rule-packages"></a>
+
+<!-- rule:packages -->
+Check direct references and transitive dependents. Changes inside a project, including its README, can select packages for publication. Verify feed metadata and actual resolved versions before adoption. Upgrade compatible existing references together and avoid redundant pins.
+<!-- /rule -->
+
 The [Publish workflow](../.github/workflows/main.yaml) calls
 [Detect-ChangedNuGetProjects.ps1](../.github/scripts/Detect-ChangedNuGetProjects.ps1).
 The script selects projects with changed files under their project directories,
@@ -44,7 +50,8 @@ published and verified; an unpublished changed dependency cannot be assumed
 to be available in the feed.
 
 Check each package for the latest available version. Root documentation changes
-alone select no packages. The `buildAllProjects` workflow input selects all
+alone select no packages. An edit to a project README selects its project and
+transitive dependents, even when the runtime code is unchanged. The `buildAllProjects` workflow input selects all
 projects. Pull request runs build and test without publishing packages.
 
 ## Verified example: the 4.2.70 redirect release

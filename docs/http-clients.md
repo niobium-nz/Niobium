@@ -11,6 +11,12 @@ existing type so compiled callers can continue to use it.
 
 ## Automatic redirects
 
+<a id="rule-http"></a>
+
+<!-- rule:http -->
+Use ConfigureAutoRedirect on the existing transport. Preserve unrelated handlers. Configure retry ownership separately for side effects and credentials. Verify the actual named client, host defaults and resolved packages.
+<!-- /rule -->
+
 `ConfigureAutoRedirect` configures the existing `SocketsHttpHandler` or
 `HttpClientHandler`. It supports named clients, typed clients and shared defaults:
 

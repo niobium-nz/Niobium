@@ -3,7 +3,7 @@
 Niobium.Platform.OpenAI provides abstractions, dependency injection modules, and helpers for integrating OpenAI-powered language models (such as GPT) into .NET applications. It enables secure, configurable, and extensible access to OpenAI APIs for tasks like conversation analysis, summarization, and more.
 
 ## What is this project about?
-- Defines interfaces and services for interacting with OpenAI APIs.
+- Exposes `IOpenAIService.AnalyzeSOAPAsync` for conversation analysis.
 - Provides DI modules for registering OpenAI services and configuration.
 - Supports system prompts, conversation analysis, and result formatting.
 - Used by consumer projects to easily add AI-powered features.
@@ -17,49 +17,30 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.OpenAI
 ```
 
-### 2. Register OpenAI Services in Dependency Injection
-In your application's startup or DI configuration:
+### 2. Configure the host
 
 ```csharp
 using Niobium.Platform.OpenAI;
 
-builder.Services.AddOpenAI(options =>
-{
-    options.ApiKey = "<your-openai-api-key>";
-    options.SystemPrompts = new()
-    {
-        { (int)AnalysisKind.Minutes, "<system prompt for minutes>" },
-        { (int)AnalysisKind.SOAPNotes, "<system prompt for SOAP notes>" },
-    };
-});
+builder.AddOpenAI();
 ```
 
-### 3. Use OpenAI Services in Your Application
+Bind `OpenAIServiceOptions` from trusted configuration. Set `Endpoint`, private `Secret` and `SystemPrompts` keyed by integer analysis kind. The client attaches the secret to the configured endpoint. Review the destination, sensitive inputs, logging and HTTP retry policy.
+
+### 3. Analyze a conversation
 
 ```csharp
-using Niobium.Platform.OpenAI;
-
-public class MyService
-{
-    private readonly IOpenAIService _openAI;
-    public MyService(IOpenAIService openAI)
-    {
-        _openAI = openAI;
-    }
-    // Use _openAI to analyze conversations, generate text, etc.
-}
+// Inject IOpenAIService as service.
+var result = await service.AnalyzeSOAPAsync(id, kind, conversation,
+    outputLanguage, cancellationToken);
 ```
+
+Check the returned result before use. Define supported prompt keys and response validation in the consuming application.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

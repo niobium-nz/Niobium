@@ -1,60 +1,27 @@
 # Niobium.Channel.Speech
 
-Niobium.Channel.Speech provides core abstractions, services, and helpers for speech recognition and synthesis in .NET applications. It enables voice-driven features, such as speech-to-text and text-to-speech, and is designed for integration with Blazor and other .NET projects.
+Channel Speech provides recognition contracts, a conversation model and listening state. The host supplies an `ISpeechRecognizer` implementation.
 
-## What is this project about?
-- Defines interfaces and services for speech recognition and synthesis.
-- Supports extensible speech providers and event-driven speech workflows.
-- Used by Niobium.Channel.Speech.Blazor for Blazor UI integration.
-- Enables voice commands, dictation, and accessibility features in .NET apps.
+## Getting started
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET project:
-
-```
+```sh
 dotnet add package Niobium.Channel.Speech
 ```
 
-### 2. Register Services in Dependency Injection
-In your `Program.cs` or `Startup.cs`:
-
 ```csharp
 using Niobium.Channel.Speech;
 
-builder.Services.AddSpeechServices(options =>
-{
-    // Configure speech options if needed
-});
+builder.Services.AddSpeech(configureIdentity);
 ```
 
-### 3. Use Speech Services in Your Application
+Supply an `Action<Niobium.Channel.Identity.IdentityServiceOptions>` with the registered application's endpoints. For WebAssembly, `AddSpeechBlazor(configureIdentity)` also installs the browser recognizer.
 
-```csharp
-using Niobium.Channel.Speech;
-
-public class MyComponent
-{
-    private readonly ISpeechRecognizer _recognizer;
-    public MyComponent(ISpeechRecognizer recognizer)
-    {
-        _recognizer = recognizer;
-    }
-    // Use _recognizer to start/stop recognition
-}
-```
+Inject `ISpeechService`. Initialize it, select a language and input source, then call `StartAsync` and `StopAsync`. Check `Current` and `Preview` for conversation state. Keep transcripts private.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

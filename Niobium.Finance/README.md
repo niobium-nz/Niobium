@@ -4,7 +4,7 @@ Niobium.Finance provides core abstractions and types for financial transactions,
 
 ## What is this project about?
 - Defines types for transaction requests, charge responses, and payment method kinds.
-- Used as a foundational dependency by Niobium.Channel and other Niobium.* packages for financial operations.
+- Supplies the financial contracts used by `Niobium.Platform.Finance`.
 - Enables extensible, type-safe financial and payment logic.
 
 ## Getting Started
@@ -32,18 +32,12 @@ var request = new TransactionRequest
 ```
 
 ### 3. Integrate with Other Niobium Packages
-Niobium.Finance is automatically referenced by Niobium.Channel and other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts.
+Use the existing transaction units and reason values for the application. For a payment, supply the required `ChargeRequest.Tenant` and `Target`. The server configures its processor through `Niobium.Platform.Finance`.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

@@ -11,39 +11,37 @@ Niobium.Channel.Blazor.Fluent is a Blazor WebAssembly UI framework for rapid, pr
 ## Getting Started
 
 ### 1. Install the NuGet Package
-Add the package to your Blazor WebAssembly project:
-dotnet add package Niobium.Channel.Blazor.Fluent
-### 2. Register Services in Program.cs
-Add the Fluent UI and Niobium services to your DI container:
-using Microsoft.FluentUI.AspNetCore.Components;
-using Niobium.Channel.Blazor.Fluent;
+Add the package to your Blazor WebAssembly project.
 
-var builder = WebAssemblyHostBuilder.CreateDefault(args);
-builder.Services
-    .AddFluentUIComponents()
-    .AddChannelBlazorFluent();
-### 3. Use Components in Your Blazor Pages
-Import the namespace in your `_Imports.razor`:
+```sh
+dotnet add package Niobium.Channel.Blazor.Fluent
+```
+
+### 2. Register the browser and Fluent UI services
+
+```csharp
+using Microsoft.FluentUI.AspNetCore.Components;
+using Niobium.Channel.Blazor;
+
+builder.Services.AddFluentUIComponents();
+builder.Services.AddChannelBlazor();
+```
+
+### 3. Supply the component view model
+
+```razor
 @using Niobium.Channel.Blazor.Fluent
-Example usage in a Razor component:
+
 <StackEditView Data="@myViewModel" />
 <CardDisplayView Data="@myListViewModel" />
-- `StackEditView` renders a responsive, property-driven edit form for a single view model.
-- `CardDisplayView` renders a responsive, card-based list for a collection of view models.
+```
 
-### 4. Entry Point & Dependency Injection
-To enable Niobium framework integration, ensure you register the Niobium services in your DI setup. For example:
-builder.Services.AddChannelBlazor();
+`StackEditView` takes an `IViewModel` and `CardDisplayView` takes an `IListViewModel`. The base component subscribes to refresh requests and unsubscribes on disposal.
+
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

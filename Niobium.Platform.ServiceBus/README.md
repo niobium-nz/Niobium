@@ -17,54 +17,25 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.ServiceBus
 ```
 
-### 2. Register ServiceBus Dependencies
-In your DI setup, use the provided dependency module:
+### 2. Register the broker
 
 ```csharp
 using Niobium.Platform.ServiceBus;
-using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddCodPlatformServiceBus(options =>
-{
-    options.ConnectionString = "<your-service-bus-connection-string>";
-    // Configure additional options as needed
-});
+builder.Services.AddMessaging(options: options =>
+    options.FullyQualifiedNamespace = "example.servicebus.windows.net");
 ```
 
-### 3. Use ServiceBus Helpers
-- **Send/Receive Messages:**
-  ```csharp
-  var queueControl = serviceProvider.GetRequiredService<IDefaultServiceBusQueueControl>();
-  await queueControl.SendAsync("queueName", message);
-  ```
-- **Signature Issuance:**
-  ```csharp
-  var issuer = serviceProvider.GetRequiredService<IServiceBusSignatureIssuer>();
-  var signature = issuer.IssueSignature(message);
-  ```
-- **Role-based Entitlements:**
-  ```csharp
-  var descriptor = new RoleBasedSendEntitlementDescriptor("roleName");
-  // Use with queue control for access checks
-  ```
+Inject `IMessagePublisher<T>` for typed sends or `IMessagingBroker<T>` for entry-based sends and scheduling. The host overload `builder.AddMessaging()` can select a logging-only broker in development.
 
-## How Niobium.Platform.ServiceBus is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.ServiceBus to:
-- Register Service Bus dependencies and helpers via DI.
-- Securely send and receive messages with role-based access.
-- Integrate with distributed messaging infrastructure using standardized patterns.
+### 3. Set the authority boundary
+
+The configured server identity needs the intended data-plane rights. For delegated clients, review `AddServiceBusResourceTokenSupport`, namespace selection and the actual queue rule permissions. A forwarded token requires validation at the consumer. See [routing, settlement and retries](https://github.com/niobium-nz/Niobium/blob/main/docs/messaging.md) and [resource grants](https://github.com/niobium-nz/Niobium/blob/main/docs/resource-access.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

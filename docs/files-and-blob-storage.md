@@ -4,6 +4,12 @@ This guide describes the [review baseline](README.md#evidence-baseline). Use `IF
 
 ## Storage contract and naming
 
+<a id="rule-files"></a>
+
+<!-- rule:files -->
+Derive authorized container and file names from trusted state. Preserve leading slash behavior and dispose returned streams. Provision delegated containers separately and disable implicit creation on Get, List, Put and Delete. Set explicit size limits and plan for upload or tag partial success.
+<!-- /rule -->
+
 [CloudBlobRepository](../Niobium.File.Blob/CloudBlobRepository.cs) implements `IFileService` using these meanings:
 
 | Application argument | Blob interpretation |

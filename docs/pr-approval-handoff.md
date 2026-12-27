@@ -7,6 +7,12 @@ continues across resumed sessions; pending review is work in progress.
 
 ## Verification and independent decision
 
+<a id="rule-delivery"></a>
+
+<!-- rule:delivery -->
+For authorized delivery, obtain independent exhaustive correctness and security review on every pushed PR head. Record the exact comparison, reviewer model and reasoning effort. Require passing checks, resolved concerns and genuine current-head approval. Respect scope through protected merge and release verification.
+<!-- /rule -->
+
 1. Read `AGENTS.md`, the affected module guidance and current workflow triggers.
    Work on a feature branch from current main. Reproduce defects with the actual
    consumed package, then verify the source fix and compatibility tests.

@@ -6,6 +6,12 @@ already follows the rule.
 
 ## Decision
 
+<a id="rule-capabilities"></a>
+
+<!-- rule:capabilities -->
+Define the smallest supported operation in the shared capability package. Keep vendor types, configuration, credentials and protocol translation in the adapter. Let the host select and authorize each provider. Specify cancellation, ownership and uncertain outcomes.
+<!-- /rule -->
+
 Niobium defines consumer-facing contracts by capability, not infrastructure.
 Application flows depend on the shared package and describe what they need.
 Provider-specific projects implement those contracts and translate their results.

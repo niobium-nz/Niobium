@@ -1,6 +1,6 @@
 # Niobium.Platform.Notification.Apple
 
-Niobium.Platform.Notification.Apple provides an Apple Push Notification (APNs) channel implementation for the Niobium notification framework. It enables .NET applications to send push notifications to iOS/macOS devices using Apple¡¯s secure APNs infrastructure, supporting both alert and background notifications.
+Niobium.Platform.Notification.Apple provides an Apple Push Notification (APNs) channel implementation for the Niobium notification framework. It enables .NET applications to send push notifications to iOS/macOS devices using Apple's secure APNs infrastructure, supporting both alert and background notifications.
 
 ## What is this project about?
 
@@ -25,53 +25,29 @@ dotnet add package Niobium.Platform.Notification.Apple
 In your DI setup, register your implementation of the Apple push notification channel:
 
 ```csharp
+using Niobium.Platform.Notification;
 using Niobium.Platform.Notification.Apple;
 using Microsoft.Extensions.DependencyInjection;
 
 var services = new ServiceCollection();
-services.AddSingleton<ApplePushNotificationChannel, MyApplePushNotificationChannel>();
+services.AddPlatformNotification();
+services.AddTransient<INotificationChannel, MyApplePushNotificationChannel>();
 ```
 
 > Replace `MyApplePushNotificationChannel` with your own implementation that provides credentials and message formatting.
 
-### 3. Configure Apple Push Credentials
+### 3. Implement the channel
 
-Implement the logic to provide your Apple Team ID, Key ID, and private key (in PKCS8 format):
+Supply the base constructor's channel repository and cache dependencies. Implement `GetCredentialAsync` and `GetMessagesAsync`. Resolve the team ID, key ID and base64 PKCS#8 key from approved private configuration. The current implementation imports the key via Windows CNG and defaults to the APNs sandbox host. Verify platform compatibility, topic and environment before dispatch.
 
-```csharp
-public class MyApplePushNotificationChannel : ApplePushNotificationChannel
-{
-    // ... constructor ...
-
-    protected override Task<ApplePushCredential> GetCredentialAsync(NotificationContext context)
-    {
-        return Task.FromResult(new ApplePushCredential
-        {
-            TeamID = "<your-team-id>",
-            KeyID = "<your-key-id>",
-            Key = "<your-base64-private-key>"
-        });
-    }
-
-    protected override Task<IEnumerable<ApplePushNotification>> GetMessagesAsync(
-        string brand, int templateID, NotificationContext context, IReadOnlyDictionary<string, object> parameters)
-    {
-        // Build and return ApplePushNotification objects
-    }
-}
-```
-
-### 4. Send Push Notifications
-
-Use the notification service to send push notifications:
+### 4. Send push notifications
 
 ```csharp
-var notificationService = serviceProvider.GetRequiredService<INotificationService>();
-await notificationService.SendAsync(
-    channel: "ApplePush",
-    parameters: new NotificationParameters { /* ... */ },
-    cancellationToken);
+// Supply the selected user's NotificationContext and template parameters.
+var result = await notifications.SendAsync(brand, user, context, templateID, parameters);
 ```
+
+Inject `Niobium.Platform.Notification.INotificationService` as `notifications`. Verify the channel kind and level. Provider submission cannot prove handset delivery.
 
 ### 5. Alert and Background Notifications
 
@@ -88,15 +64,8 @@ Consumer projects use Niobium.Platform.Notification.Apple to:
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

@@ -4,6 +4,12 @@ Read [security and tokens](security-and-tokens.md) first. This guide documents t
 
 ## Three separate decisions
 
+<a id="rule-grants"></a>
+
+<!-- rule:grants -->
+Authorize the business operation, grant and backend rights independently. Test control ordering, host, resource, scope, permissions and expiry. A Table prefix can admit adjacent partitions and a Blob SAS covers a container. Protect signing keys on the server.
+<!-- /rule -->
+
 A resource operation involves three different decisions:
 
 1. **Application authorization:** may this principal perform this business action on this tenant/record?
@@ -100,6 +106,10 @@ A path such as `tenant/template.html` within a container is an application namin
 The provisioned authorization rule and its rights must agree with that key name and intended permissions. The code does not create the rule or independently prove the associated key has only those rights. Do not use a broad namespace-management key as a substitute for a deliberately scoped producer/consumer grant.
 
 This delegated SAS path exists in source; the inspected Store, Notification and Invoicing server compositions demonstrate configured-namespace messaging, not a validated browser-to-queue grant deployment.
+
+## Speech credentials
+
+[AddSpeech](../Niobium.Platform.Speech/DependencyModule.cs) registers the control and issuer. A transcription descriptor describes a role entitlement. The built-in [control](../Niobium.Platform.Speech/SpeechServiceControl.cs) matches the configured resource and type and returns a grant without checking that role. Require a separate authorization decision before exposing speech credentials. The [issuer](../Niobium.Platform.Speech/SpeechServiceSignatureIssuer.cs) returns a ten-minute expiry. Verify the actual provider response and expiry policy separately from storage grants.
 
 ## Configuration and cache limitations
 

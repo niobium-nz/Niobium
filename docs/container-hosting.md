@@ -23,6 +23,12 @@ Existing applications retain their telemetry and Development-only endpoint polic
 
 ## Minimal container composition
 
+<a id="rule-containers"></a>
+
+<!-- rule:containers -->
+Select one host profile. Pair AddContainerServiceDefaults with MapContainerHealthEndpoints. Keep dependency checks out of liveness, verify lifecycle readiness separately and choose one export route. Configure probes, Dapr health and scaling in the deployment.
+<!-- /rule -->
+
 ```csharp
 using Microsoft.AspNetCore.Builder;
 using Niobium.Platform;
@@ -61,7 +67,7 @@ The application owner must still choose the ingress/network exposure. An endpoin
 
 ### Readiness does not prove provider availability
 
-For intelliman, future Dispatcher readiness must also account for the configured sender's usable WAHA session and the callback's ability to accept work. An authenticated reader on Edge provides no evidence about the independent Azure sender. A Facebook-only Edge has no WhatsApp readiness dependency.
+For intelliman, Dispatcher readiness must also account for the configured sender's usable WAHA session and the callback's ability to accept work. An authenticated reader on Edge provides no evidence about the independent Azure sender. A Facebook-only Edge has no WhatsApp readiness dependency.
 
 Those provider checks belong to their feature/PoC stages. The initial scaffold must describe its probes as host readiness, not successful WhatsApp authentication, queue access or source capture. No ordering, loop prevention, custom recovery or retry feature is introduced by the shared profile.
 
@@ -124,4 +130,4 @@ dotnet run --project tests/Niobium.Platform.Tests --configuration Release --no-b
 
 The PR must record the commands and results actually obtained, including existing HTTP and identity regression tests. The new lifecycle dependency is published `Microsoft.Extensions.Diagnostics.HealthChecks.Common` `10.9.0`, matching the framework's existing Extensions baseline. Published package metadata identifies source commit `b10f9c0a081b5dbb7755b8f5592e1d3c3f550a3a`; the existing Azure Monitor exporter `1.8.3` exposes the exporter-only API used here.
 
-The Publish workflow builds/tests PRs without publishing. Reviewed merge and successful publication must precede intelliman's package upgrade and consumer tests. A local candidate or project reference must not be presented as a published dependency. Until that release is verified, intelliman's existing package remains its actual runtime baseline and the new profile is a pending adoption dependency.
+The Publish workflow builds/tests PRs without publishing. Reviewed merge and successful publication must precede intelliman's package upgrade and consumer tests. A local candidate or project reference must not be presented as a published dependency. Check intelliman's current project references and deployment evidence for its actual adoption status.

@@ -1,57 +1,24 @@
 # Niobium.Channel.Profile
 
-Niobium.Channel.Profile provides user profile management services and abstractions for the Niobium framework. It enables secure, extensible, and event-driven management of user profile data in .NET and Blazor applications.
+Channel Profile calls the configured Profile authority using the authenticated client’s Identity token. Register Channel Identity and choose the correct application and subject before reading a profile.
 
-## What is this project about?
-- Implements profile storage, retrieval, and update logic for user-centric business applications.
-- Supplies interfaces and base classes for profile entities, events, and repositories.
-- Used by consumer projects to manage user profile data, preferences, and related events.
+## Getting started
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET or Blazor project:
-
-```
+```sh
 dotnet add package Niobium.Channel.Profile
 ```
 
-### 2. Register Services in Dependency Injection
-Add Niobium.Channel.Profile to your DI container (typically in `Program.cs`):
-
 ```csharp
-using Niobium.Channel.Profile;
-
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddChannelProfile();
+Niobium.Channel.Profile.DependencyModule.AddProfile(builder.Services,
+    options => options.ProfileServiceHost = profileOrigin);
 ```
 
-### 3. Use Profile Services in Your Application
-Inject and use the provided services in your application:
-
-```csharp
-@inject IProfileService ProfileService
-```
-
-- `IProfileService` provides methods for retrieving and updating user profile data.
-- Extend or implement profile entities and events as needed for your domain.
-
-### 4. Integration with Other Niobium Packages
-Niobium.Channel.Profile is designed to work seamlessly with:
-- `Niobium.Channel.Identity` for authentication and user context
-- `Niobium.Channel` for event-driven business logic
-- All other Niobium.* packages
+Inject `IProfileService<T>` for ordinary reads and merges. For registration checks, use `IAuthoritativeProfileService<T>` and supply the browser request-option and streaming setters documented in [Profile authority](https://github.com/niobium-nz/Niobium/blob/main/docs/profile-and-role-provisioning.md). Treat unavailable or ambiguous responses as unresolved.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.
