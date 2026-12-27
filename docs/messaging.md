@@ -203,7 +203,7 @@ Test direct JSON and entry parsing, missing/malformed type metadata, envelope/bo
 
 For producer retry tests, construct separate entries for the same logical command and assert that both envelope IDs equal the intended stable command ID when assigned explicitly. Contrast this with the default entry initialization and current event-adapter path; a stable body ID alone must not be mistaken for stable transport identity. These are recommended regression cases, not tests executed by this documentation.
 
-Test identical queue names in different namespaces and principals in the same process. The current static sender/receiver caches are keyed only by queue name, and the sender/receiver dictionaries are not concurrent dictionaries. Changing options does not prove that a cached sender points to the new namespace. These are shared framework follow-ups, not defects to copy into each application.
+Test identical queue names in different namespaces and principals in the same process. The historical reviewed adapter used static sender/receiver caches keyed only by queue name, with nonconcurrent dictionaries. Current source instead uses the [per-host configured connection and operation-owned delegated clients](#azure-service-bus-client-lifetime-and-delegated-authority) described below. Verify the actually resolved package and deployed namespace/identity rather than inferring correctness from changed options.
 
 For each new queue, record producer/consumer ownership, trust model, schema/version, queue name, namespace, stable ID rule, retry/dead-letter behavior, reconciliation procedure and observable non-sensitive correlation fields. Use the [security checklist](security-review-checklist.md) to plan the corresponding negative tests.
 
@@ -216,9 +216,11 @@ namespace, identity selection and effective transport/retry configuration.
 Senders and receivers belong to that configured connection, not a process-global
 queue-name cache. Shutdown closes the host-owned clients after processing stops.
 
-A delegated acquisition checks current permissions and retrieves a fresh token
-for that operation. Its client/link is never retained in the configured-host
-cache. Send and peek release their operation-owned clients on completion. A
+A delegated acquisition re-evaluates permissions from the authenticator's
+available claims and calls resource-token retrieval for that operation. The
+authenticator may reuse an unexpired cached signature or valid access JWT;
+a new issuer request or current server-side revocation check is not guaranteed.
+Its client/link is never retained in the configured-host cache. Send and peek release their operation-owned clients on completion. A
 receive transfers ownership to its delivery handle(s); acknowledge or dispose
 every handle, including failures, so the last handle releases the batch. Cleanup
 never implicitly settles a delivery and does not authorize replay. Existing

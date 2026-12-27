@@ -31,7 +31,7 @@ The useful pattern is responsibility placement: entry validation and abuse asses
 
 The existing force-save settlement/tracking paths and create-conflict handling are observations, not templates for a new concurrency or payment-idempotency protocol. A create conflict must not be answered using an unverified cached candidate. A retried payment event needs an explicit duplicate policy. See [rich domains](domain-data-access.md) and [messaging](messaging.md).
 
-Store's host registers separate broker options for invoice and notification contracts. Preserve that separation when namespaces differ, while testing the framework's same-queue-name cache limitation. Do not assume creating a typed broker provisions a queue or grants its sender rights.
+Store's host registers separate broker options for invoice and notification contracts. Preserve that separation when namespaces differ. The historical same-queue-name cache limitation applied to the reviewed older package; later [per-host Service Bus client lifetimes](messaging.md#azure-service-bus-client-lifetime-and-delegated-authority) address it in current framework source. Verify the consumer's signed package graph and actual namespace/identity selection. Do not assume creating a typed broker provisions a queue or grants its sender rights.
 
 ## Notification: file-backed rendering and explicit attempt ownership
 

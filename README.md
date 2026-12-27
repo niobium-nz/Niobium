@@ -178,7 +178,7 @@ Install-Package Niobium.Platform.Identity
 
 Register identity services and install `UsePlatformIdentity` in the actual host pipeline. [Invoicing's composition](docs/architecture-and-conventions.md#composition-register-services-and-install-middleware) demonstrates the Functions builder and middleware-host pattern. Configure explicit issuer/audience values, trusted ID-token public key and the server-only application signing secret through the approved configuration mechanism. Do not copy a sample secret or assume a generic default audience isolates applications.
 
-The exchange middleware returns an access token in the Authorization response header. Resource-token middleware returns a `StorageSignature` JSON response. See [the protocol and current limitations](docs/security-and-tokens.md) for validation, lifetimes, role handling, browser state and logout concerns.
+The v5 application exchange accepts form-encoded POST at the configured `/token` path and returns OAuth JSON with `Cache-Control: no-store` and `Pragma: no-cache`. The standalone Identity issuer's `/auth` response still carries its signed assertion in the `Authorization` header; these are separate protocols. Resource-token middleware returns a `StorageSignature` JSON response. See the [v5 exchange and adoption guide](docs/rfc8693-exchange.md) and [security and tokens](docs/security-and-tokens.md) for validation, lifetimes, role handling, browser state and logout concerns.
 
 ### Placeholder Functions
 
@@ -189,13 +189,13 @@ public class Placeholder
 {
     [Function(nameof(Auth))]
     public IActionResult Auth(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get",
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post",
             Route = Niobium.Identity.Constants.DefaultAccessTokenEndpoint)] HttpRequest req)
-        => new OkResult();
+        => new StatusCodeResult(503);
 }
 ```
 
-The placeholder's OK result does not prove token middleware intercepted the request. Test the expected token response and negative authentication cases. Protected business endpoints still need explicit principal, tenant, permission and ownership checks.
+The placeholder fails closed if the exchange middleware does not handle the request. Test the actual OAuth JSON token response, no-store policy, unsupported methods and negative authentication cases. Protected business endpoints still need explicit principal, tenant, permission and ownership checks.
 
 ### Resource Token Support
 

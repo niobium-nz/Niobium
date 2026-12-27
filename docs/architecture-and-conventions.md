@@ -47,7 +47,7 @@ The inspected [Invoicing Program.cs](https://github.com/niobium-nz/Niobium.Invoi
 
 Use [Identity DependencyModule](../Niobium.Platform.Identity/DependencyModule.cs), [Functions DependencyModule](../Niobium.Platform.Functions/DependencyModule.cs), and the actual consumer startup as the source of truth for overloads. Identity installs platform error handling, bearer principal population, access-token exchange and resource-token middleware. Endpoint authorization remains explicit; see [security](security-and-tokens.md).
 
-Functions token routes need registered placeholder functions. Their paths must agree with `AccessTokenEndpoint` and `ResourceTokenEndpoint` and with the deployed route-prefix/proxy arrangement. A placeholder returning OK is not evidence that exchange middleware intercepted the request. Test for the expected token header or resource-token body.
+Functions token routes need registered placeholder functions. Their paths must agree with `AccessTokenEndpoint` and `ResourceTokenEndpoint` and with the deployed route-prefix/proxy arrangement. A placeholder returning OK is not evidence that exchange middleware intercepted the request. For v5 application exchange, test the required POST/form route, OAuth JSON response and no-store policy; the standalone Identity assertion header and resource-token response are separate contracts. See [the current exchange guide](rfc8693-exchange.md).
 
 `RegisterDomainComponents` discovers flows, domains and handlers in the supplied assembly; it does not discover arbitrary assemblies automatically. The host still selects an `IRepository<>` backend. See the existing [registration explanation](domain-data-access.md#initialization-and-registration).
 
@@ -80,7 +80,7 @@ When adding XML documentation, explain invariants, authority requirements, side 
 
 ## Errors, logging and outbound calls
 
-[ErrorHandlingMiddleware](../Niobium.Platform/ErrorHandlingMiddleware.cs) catches Niobium `ApplicationException`, chooses a status code and writes a generic or validation payload. It is not a catch-all for arbitrary SDK or runtime exceptions. Its public payload can contain `Message` and `Reference`; its logging also includes `InternalMessage`. Keep credentials, raw tokens, sensitive bodies and personal data out of all of them.
+[ErrorHandlingMiddleware](../Niobium.Platform/ErrorHandlingMiddleware.cs) catches Niobium `ApplicationException`, chooses a status code and writes a generic or validation payload. Its public payload can contain `Message` and `Reference`; its logging also includes `InternalMessage`. Keep credentials, raw tokens, sensitive bodies and personal data out of all of them. The later shared [HTTP repository-failure boundary](../Niobium.Platform/README.md#unhandled-repository-failures-at-the-http-boundary) separately handles typed `RepositoryFailureException` when it can safely replace an unstarted HTTP response. It does not classify arbitrary SDK failures, claim no write committed, retry mutations, or swallow non-HTTP worker failures. Adopt the supported semantic storage contract explicitly after its own tests.
 
 HTTP validation helpers and queue consumers can follow different failure paths. A queue handler that logs and returns is not the same as one that throws. Define each boundary's retry/dead-letter policy explicitly instead of assuming the error middleware supplies it.
 
