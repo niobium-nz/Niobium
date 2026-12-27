@@ -11,6 +11,12 @@ snapshot; it is not expected to contain the entire domain implementation itself.
 
 ## Responsibilities
 
+<a id="rule-domains"></a>
+
+<!-- rule:domains -->
+Flows coordinate work. Rich domains enforce invariants and conditional writes through IRepository. Keep SDK mapping in adapters. Use explicit enum storage values and name I/O results before branching. Verify the exact mutation and ETag before a claim. Force-save upserts cannot resolve conflicts.
+<!-- /rule -->
+
 ```mermaid
 flowchart LR
     Entry[HTTP or queue entry point] --> Flow[Application flow]
@@ -151,6 +157,12 @@ A framework source change does not alter an already published package. Plan pack
 release and consumer rollout explicitly; do not silently substitute ProjectReferences.
 
 ### Typed repository failures
+
+<a id="rule-failures"></a>
+
+<!-- rule:failures -->
+Adopt ReportSemanticFailures explicitly. Inspect the whole mutation outcome before recovering. Reconcile PossiblyCommitted using durable evidence, including partial batches. An HTTP 503 cannot prove a failed write. Propagate non-HTTP trigger failures.
+<!-- /rule -->
 Use the shared provider-neutral `RepositoryFailureException.Kind` and
 `WriteOutcome` only from a verified adapter configured for that contract.
 A failure kind describes what the adapter knows, while write evidence describes

@@ -36,11 +36,7 @@ This registers `AzureIoTHubCommander` as the default `IIoTCommander`.
 
 ### 3. Configure Azure IoT Hub Connection
 
-Set the `IOT_HUB_CONN` configuration key to your Azure IoT Hub connection string (e.g., via environment variable or appsettings):
-
-```
-IOT_HUB_CONN=HostName=your-iothub.azure-devices.net;SharedAccessKeyName=service;SharedAccessKey=...
-```
+Supply `IOT_HUB_CONN` through the server’s private configuration provider. Ensure the host supplies `Niobium.IConfigurationProvider` and `ILogger`. Keep service credentials out of client code and logs.
 
 ### 4. Execute Commands on Devices
 
@@ -71,7 +67,7 @@ public class DeviceService
 
 public class MyDeviceResponse
 {
-    public string Result { get; set; }
+    public string Result { get; set; } = string.Empty;
 }
 ```
 
@@ -81,14 +77,11 @@ public class MyDeviceResponse
 await _commander.ExecuteAsync("device-id", new { Action = "Ping" }, fireAndForget: true);
 ```
 
-### 6. Advanced: Handling Device Offline/Retry
+### 6. Account for retries and uncertain execution
 
-`AzureIoTHubCommander` automatically retries on transient errors and logs device offline events. You can override `OnDeviceOfflineAsync` for custom handling in a derived class.
+The direct `Execute` method can make up to five attempts. It can return null after failures. A repeated device command can have repeated effects. Verify device-side idempotency and the meaning of its status codes. `OnDeviceOfflineAsync` is a limited timeout hook.
 
-### 7. Extending/Customizing
-
-- You can inherit from `AzureIoTHubCommander` to customize retry logic, logging, or device offline handling.
-- You can register your own `IIoTCommander` implementation if you need to support other protocols or device types.
+The default fire-and-forget path submits a cloud-to-device message and returns null. **If the device queue is full, this adapter attempts to purge the queue before resending.** Review the impact on other pending commands before adoption. Keep sensitive data out of payloads because failure logging can include the command.
 
 ## How Niobium.Device.IoTHub is Consumed
 
@@ -99,14 +92,8 @@ Consumer projects use Niobium.Device.IoTHub to:
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

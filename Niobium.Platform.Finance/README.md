@@ -18,105 +18,32 @@ Niobium.Platform.Finance provides a robust, extensible infrastructure for financ
 dotnet add package Niobium.Platform.Finance
 ```
 
-### 2. Register Finance Services
-
-In your application's DI setup, use the provided extension method:
+### 2. Configure the payment service
 
 ```csharp
 using Niobium.Platform.Finance;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddFinance();
-```
-
-Or, for Azure Functions:
-
-```csharp
-using Niobium.Platform.Finance;
-
-var host = new HostBuilder()
-    .ConfigureFunctionsWorkerDefaults(worker =>
-    {
-        worker.UsePlatformPayment<MyDepositHandler, MyAccountableDomain, MyAccountableEntity>();
-    })
-    .Build();
-```
-
-### 3. Configure Payment Options
-
-Add your payment configuration (e.g., API keys) to your appsettings.json or configuration provider:
-
-```json
+builder.Services.AddFinance(options =>
 {
-  "PaymentServiceOptions": {
-    "PaymentWebHookEndpoint": "payments/webhook",
-    "PaymentRequestEndpoint": "payments/init",
-    "SecretAPIKey": "<your-api-key>",
-    "SecretHashKey": "<your-hash-key>"
-  }
-}
+    options.Secrets = tenantSecrets;
+    options.Hashes = tenantHashes;
+});
 ```
 
-### 4. Use Payment Service and Middleware
+Supply the tenant-keyed dictionaries from private configuration. Register an `IPaymentProcessor` for the supported operations. When using Stripe, the Stripe integration's `AddFinance` overload also registers these base services.
 
-**Example: Initiating a Payment Request**
+### 3. Install the request and webhook middleware
 
-```csharp
-var paymentService = serviceProvider.GetRequiredService<IPaymentService>();
-var chargeRequest = new ChargeRequest
-{
-    TargetKind = ChargeTargetKind.User,
-    Target = "user-123",
-    Channel = PaymentChannels.Cards,
-    Operation = PaymentOperationKind.Charge,
-    Amount = 1000,
-    Currency = Currency.USD,
-    IP = "127.0.0.1"
-};
-var result = await paymentService.ChargeAsync(chargeRequest);
-```
+Call `app.UsePlatformPayment()` on an ASP.NET Core application or `middlewareHost.UsePlatformPayment()` through the Functions middleware adapter. Match `PaymentRequestEndpoint` and `PaymentWebHookEndpoint` to deployed routing. Verify authorization and callback authenticity separately.
 
-**Example: Adding Middleware in ASP.NET Core**
+### 4. Submit a charge
 
-```csharp
-app.UsePlatformPayment<MyDepositHandler, MyAccountableDomain, MyAccountableEntity>();
-```
-
-This will automatically add the payment request and webhook middleware to your pipeline.
-
-### 5. Implementing a Custom Payment Processor
-
-To support a new payment provider, implement the `IPaymentProcessor` interface and register it with DI.
-
-```csharp
-public class MyPaymentProcessor : IPaymentProcessor
-{
-    public Task<OperationResult<ChargeResult>> RetrieveChargeAsync(string transaction, PaymentChannels paymentChannel) { ... }
-    public Task<OperationResult<ChargeResponse>> ChargeAsync(ChargeRequest request) { ... }
-    public Task<OperationResult<ChargeResult>> ReportAsync(string notificationJSON) { ... }
-}
-```
-
-## How Niobium.Platform.Finance is Consumed
-
-Consumer projects (such as Niobium.Invoicing) use Niobium.Platform.Finance to:
-
-- Register and use shared payment and accounting infrastructure.
-- Standardize transaction and account management via `AccountableDomain<T>`.
-- Integrate payment request and webhook endpoints with minimal code.
-- Extend payment support by implementing custom `IPaymentProcessor`s.
+Inject `IPaymentService`. Supply a `ChargeRequest` with the authorized `Tenant` and `Target`, correct amount units, currency, channel and operation-specific fields. Inspect `ChargeAsync` results and reconcile lost responses before retry. A custom `IPaymentProcessor` must implement `ChargeAsync`, `RetrieveChargeAsync` and `ReportAsync`. The latter two require the tenant.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

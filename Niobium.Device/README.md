@@ -22,28 +22,12 @@ dotnet add package Niobium.Device
 
 ### 2. Implement and Register an IoT Commander
 
-You must provide your own implementation of `IIoTCommander` that knows how to communicate with your devices. Register it in your DI container:
+Use the `Niobium.Device.IoTHub` adapter or implement `IIoTCommander` for your own protocol. Register the chosen implementation in startup.
 
 ```csharp
 using Niobium.Device;
 using Microsoft.Extensions.DependencyInjection;
 
-public class MyIoTCommander : IIoTCommander
-{
-    public async Task<IoTCommandResult?> ExecuteAsync(string device, object command, bool fireAndForget = true)
-    {
-        // Implement device communication logic here
-        // Example: send command to device, wait for result, return IoTCommandResult
-        return new IoTCommandResult
-        {
-            Status = 0,
-            PayloadJSON = "{\"result\": \"ok\"}",
-            ExecutedAt = DateTimeOffset.UtcNow
-        };
-    }
-}
-
-var services = new ServiceCollection();
 services.AddSingleton<IIoTCommander, MyIoTCommander>();
 ```
 
@@ -76,7 +60,7 @@ public class DeviceService
 
 public class MyDeviceResponse
 {
-    public string Result { get; set; }
+    public string Result { get; set; } = string.Empty;
 }
 ```
 
@@ -90,7 +74,7 @@ await _commander.ExecuteAsync("device-id", new { Action = "Ping" }, fireAndForge
 
 ### 5. Handling Command Results
 
-- `IoTCommandResult.Status`: Status code returned by the device or command handler.
+- Interpret `IoTCommandResult.Status` according to the device contract. The example uses zero. A null result cannot demonstrate execution.
 - `IoTCommandResult.PayloadJSON`: JSON-serialized payload from the device.
 - `IoTCommandResult.ExecutedAt`: Timestamp of command execution.
 - Use the `GetPayload<T>()` extension method to deserialize the payload to your expected type.
@@ -124,19 +108,12 @@ Consumer projects use Niobium.Device to:
 - Extend or implement their own device communication logic while relying on a common contract.
 - Enable rapid prototyping and integration of device features in business applications.
 
+---
+
 ## Contributing
 
-Contributions are welcome! To contribute:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
----
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

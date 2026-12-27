@@ -1,5 +1,11 @@
 # Azure Table and Blob adapter client lifetimes
 
+<a id="rule-clients"></a>
+
+<!-- rule:clients -->
+Reuse configured Table and Blob clients within their owning DI host. Re-evaluate delegated permissions and acquire a client per operation. A cached authenticator signature can remain valid after a server policy change. Test independent hosts, expiry and principal changes.
+<!-- /rule -->
+
 Independent host registration owns independent provider authority. Configured
 workload identity SDK clients are reused per DI host only, keyed by endpoint,
 effective identity selection, interactive policy and retry/network settings.

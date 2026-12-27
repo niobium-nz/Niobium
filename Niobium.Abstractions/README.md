@@ -3,8 +3,8 @@
 Niobium.Abstractions provides the foundational interfaces, base types, and contracts for the Niobium framework. It enables modular, testable, and extensible business application development by defining the core abstractions used throughout the Niobium ecosystem.
 
 ## What is this project about?
-- Defines essential interfaces (e.g., `IEntity`, `IUserInput`, `IDomainEvent`) and base types for domain-driven design, error handling, and extensibility.
-- Used as the lowest-level dependency by all other Niobium.* framework projects and consumer projects.
+- Defines essential interfaces (e.g., `IRepository<T>`, `IUserInput`, `IDomainEvent`) and base types for domain-driven design, error handling, and extensibility.
+- Supplies common contracts to framework adapters and consumer projects.
 - Ensures a consistent contract for business entities, events, and error payloads.
 
 ## Getting Started
@@ -22,10 +22,13 @@ Implement the interfaces and use the base types in your domain and infrastructur
 ```csharp
 using Niobium;
 
-public class Invoice : IEntity
+public class Invoice
 {
-    public Guid ID { get; set; }
-    // ... other properties ...
+    [EntityKey(EntityKeyKind.PartitionKey)]
+    public string Tenant { get; set; } = string.Empty;
+
+    [EntityKey(EntityKeyKind.RowKey)]
+    public string ID { get; set; } = string.Empty;
 }
 
 public class MyInput : IUserInput
@@ -35,18 +38,12 @@ public class MyInput : IUserInput
 ```
 
 ### 3. Integrate with Other Niobium Packages
-Niobium.Abstractions is automatically referenced by other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts.
+Use business names for keys and keep storage encoding in the model. Put transitions in `GenericDomain<T>` and use `IRepository<T>` for persistence. See [model contracts](https://github.com/niobium-nz/Niobium/blob/main/docs/model-contracts.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

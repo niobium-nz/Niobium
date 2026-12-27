@@ -61,4 +61,4 @@ Use a feature branch and the repository's [PR approval and release handoff](../d
 
 ## License
 
-MIT; see [LICENSE](LICENSE).
+See the MIT [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE).

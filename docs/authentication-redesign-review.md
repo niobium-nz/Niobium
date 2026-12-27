@@ -2,6 +2,8 @@
 
 [Documentation index](README.md) | [Framework exchange guide](rfc8693-exchange.md)
 
+> Historical review from 11 December 2026. The candidate and remaining-work tables describe that date. For shipped exchange behavior, later adoption and current sources, use the [exchange guide](rfc8693-exchange.md).
+
 ## Scope and evidence
 
 This follow-up was requested after the first implementation created only [Niobium PR #10](https://github.com/niobium-nz/Niobium/pull/10). At its initial head `20ce75b5d05b50e8afbd943d2ecbf468eaf0f560`, the PR changed 16 files. Its documentation consisted of `docs/rfc8693-exchange.md` and a note in `docs/security-and-tokens.md`; there were no Mermaid design diagrams and no companion Identity or Invoicing documentation PRs from that change. It was a partial framework implementation, not delivery of the complete owner-approved multi-repository plan.

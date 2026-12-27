@@ -51,6 +51,12 @@ Recommended configuration review: explicit issuer and audience, environment-spec
 
 ## Authentication middleware is not authorization middleware
 
+<a id="rule-security"></a>
+
+<!-- rule:security -->
+Require a validated principal and bind tenant, subject, action and ownership before any side effect. Bearer middleware can continue without a principal. Keep assertions, application tokens, workload credentials and delegated grants distinct. Test wrong issuer, audience and tenant.
+<!-- /rule -->
+
 [BearerTokenMiddleware](../Niobium.Platform.Identity/BearerTokenMiddleware.cs) tries to parse an access token. On success it sets `HttpContext.User`; otherwise it still calls the next handler. [TryParseAsync](../Niobium.Platform.Identity/PrincipalParserExtensions.cs) returns null for missing/incorrect scheme or parsing failures.
 
 Consequently, `UsePlatformIdentity()` does not make every endpoint private. For each protected operation:
@@ -72,7 +78,7 @@ Store's CAPTCHA-backed public order path and Notification's public subscription/
 
 [SignatureService](../Niobium.Platform.Identity/SignatureService.cs) selects matching controls, takes the first non-null grant and requires a single matching issuer. No eligible control produces NotAcceptable; eligible controls returning no grant produce Forbidden; a missing issuer produces ServiceUnavailable. A control that throws can stop processing rather than simply allowing the next control to decide.
 
-The service requests expiry at UTC now plus one day. It does not clamp that time to the access token's expiration. A local `start` variable is calculated but is not passed to the issuer. Do not infer a not-before or revocation policy from it. The response contains the signature, Unix-seconds expiry and granted `StorageControl`.
+The service requests expiry at UTC now plus one day without clamping that time to the access token's expiration. The issuer returns the actual expiry, which can differ for [speech credentials](resource-access.md#speech-credentials). A local `start` variable is calculated but is not passed to the issuer. Do not infer a not-before or revocation policy from it. The response contains the signature, Unix-seconds expiry and granted `StorageControl`.
 
 Resource issuance requires valid application authority at issuance time, but use of the resulting SAS is a separate backend operation. Design short, least-privilege grants and a revocation/rotation story appropriate to the backend; do not assume application logout invalidates an issued SAS. See [resource access](resource-access.md) for exact Table, Blob and queue scope behavior.
 
@@ -84,11 +90,11 @@ Resource signatures are cached by type, resource, partition and row in an instan
 
 [LocalStorageAuthenticator](../Niobium.Channel.Identity.Blazor/LocalStorageAuthenticator.cs) persists ID/access tokens and resource signatures through JavaScript using `idToken`, `accessToken` and `resourceTokens` keys. Recommended practice: treat that storage as credential-bearing client state, prevent untrusted script execution, review shared-origin applications, and test account switching. Browser display state is not authorization evidence.
 
-The base logout/access-token clearing paths depend on comparisons with saved tokens. Test remembered and non-remembered login, logout, reload and account switching explicitly. Do not promise that every cached token/client is cleared merely because the UI reports a logout. Adapter SDK-client caches are separate from authenticator caches; see the known limitations below.
+Current initialization restores a session only with a saved Identity assertion. Without it the client clears orphaned grants. Explicit logout clears in-memory bearer and signature state even for a non-remembered session. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover renewal, reopening and logout. Check account switching and the actual storage implementation separately. Local cleanup cannot revoke credentials already issued to another client.
 
 ## Service-to-service identity and messages
 
-Invoicing registers `AddProfile(useServicePrincipalAuthentication: true)`. The framework's [ServicePrincipalProfileService](../Niobium.Platform.Profile/ServicePrincipalProfileService.cs) uses `DefaultAzureCredential` to obtain a token for `api://{ProfileAppID}/.default`. That outbound profile credential is separate from the incoming Niobium access token and from the application's Azure storage identity configuration.
+Invoicing registers `AddProfile(useServicePrincipalAuthentication: true)`. The [Profile workload token source](../Niobium.Platform.Profile/ProfileWorkloadTokenSource.cs) binds the credential to the configured host and resource and uses `DefaultAzureCredential` to obtain a token for `api://{ProfileAppID}/.default`. That outbound profile credential is separate from the incoming Niobium access token and from the application's Azure storage identity configuration.
 
 The messaging broker can copy an available application access token into a message's Authorization property. Copying or deserializing that property does not validate it. Consumers must either explicitly validate a delegated principal or rely on a documented private-producer trust boundary. The inspected Invoicing command consumer uses the latter. See [messaging](messaging.md) for delayed-token expiry, sender permissions and settlement implications.
 

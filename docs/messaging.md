@@ -10,9 +10,15 @@ A command requests work; an event describes a fact. Keep their stable wire contr
 
 The per-type registration constructs a fresh options object. Do not assume an omitted per-type setting automatically inherits the global options instance. Resolve and test the actual broker with its intended destination and transport settings.
 
-**Development mode can mean no delivery.** The platform host overload passes development detection into `testMode`. [DevelopmentMessagingBroker](../Niobium.Messaging/DevelopmentMessagingBroker.cs) logs enqueued messages and returns empty dequeue/peek results; it is not a durable in-memory queue. Its full serialized-message logging also deserves a sensitive-data review. Verify that a test exercises the real transport before treating successful enqueue as evidence of Service Bus delivery.
+**Development mode can mean no delivery.** The platform host overload passes development detection into `testMode`. [DevelopmentMessagingBroker](../Niobium.Messaging/DevelopmentMessagingBroker.cs) logs enqueued messages and returns empty receive/peek results; it is not a durable in-memory queue. Its full serialized-message logging also deserves a sensitive-data review. Verify that a test exercises the real transport before treating successful enqueue as evidence of Service Bus delivery.
 
 ## Dapr HTTP queues
+
+<a id="rule-dapr"></a>
+
+<!-- rule:dapr -->
+Use the shared publisher and scoped handler on a private loopback channel. Configure exact publisher app and component pairs, restrict real writers independently and return success only after completed work. Reconcile uncertain publication and callback redelivery.
+<!-- /rule -->
 
 Use [Niobium.Messaging.Dapr](../Niobium.Messaging.Dapr/README.md) for typed publication to a loopback sidecar and a single ASP.NET Core queue subscription. The [publisher](../Niobium.Messaging.Dapr/DependencyModule.cs) sends the JSON contract directly. The [receiver](../Niobium.Messaging.Dapr/DaprQueueEndpoints.cs) reads Dapr's CloudEvent and awaits a scoped handler before signalling success. This callback model has no peek, manual dequeue or disposal-based settlement. Application code uses `IMessagePublisher<T>` and `IMessageHandler<T>` from Niobium.Messaging. Dapr host setup still selects the component, name and authorized producer pairs. Replace the former Dapr-named consumer interfaces during package adoption (a source-breaking change); the host-specific registration methods remain. Service Bus implements typed publication through `BrokerMessagePublisher<T>` for `IDomainEvent` messages with a supplied stable event ID. This is not an automatic conversion of callback handling into manual receive.
 
@@ -25,6 +31,12 @@ The queue name defaults to the lowercase contract name. The local subscription n
 Renaming a contract type can change its queue. Treat that as an infrastructure and compatibility migration. The inspected consumers bind to names such as `notifycommand` and `issueinvoicecommand`; provision queues and sender/receiver permissions consistently.
 
 ### Confirmed routing convention
+
+<a id="rule-messaging"></a>
+
+<!-- rule:messaging -->
+Use contract-derived queue names for ordinary typed delivery and separate explicit routes for independent consumers. Bind producer trust and transport ID to durable work. Test duplicate delivery, partial sends and recovery. A forwarded token still requires validation.
+<!-- /rule -->
 
 For normal typed queues, use the broker's contract derived name. Match that name
 in the producer, receiver binding and infrastructure. For example,
@@ -43,9 +55,9 @@ each event to each reader.
 
 At Notification release `8b110c03cb2ffd237adc07a2ee22038f199495c0`, the typed
 broker publishes `NotificationDeliveryEvent` to `notificationdeliveryevent`.
-Invoicing's separately configured receipt destination is a future application
-increment. That path needs a routing adapter that selects an explicit queue
-and sends a copy of the existing event. The current `ServiceBusOptions` configures
+For a separate Invoicing receipt destination, the application must
+select an explicit queue and send a copy of the existing event. Verify the
+consumer's actual routing and deployed bindings independently. The current `ServiceBusOptions` configures
 the namespace and transport. The typed broker still derives the queue name.
 Scope producer and receiver grants to the routed queue and have the receiving
 service check correlation from the event body.
@@ -118,6 +130,12 @@ The producer broker can attach an available access token, but it tolerates an un
 
 ## Acknowledgement and failure paths
 
+<a id="rule-settlement"></a>
+
+<!-- rule:settlement -->
+Resolve IManualMessagingReceiver for manual receive. Acknowledge each item only after durable success and release every delivery handle. Disposal cannot settle it. Reconcile uncertain acknowledgements by stable identity and test Functions trigger settlement separately.
+<!-- /rule -->
+
 Manual receive is a separate optional capability. The previous
 IMessagingBroker.DequeueAsync APIs are removed because a received entry used to
 complete on disposal, including while a handler exception unwound. This is a
@@ -141,9 +159,15 @@ outcome uncertain. Do not retry on the closed handle; design stable-ID deduplica
 The API does not promise lock renewal, immediate abandon or explicit dead-letter
 mutation. Development mode returns no deliveries.
 
-Functions-triggered consumers use the binding/runtime's settlement path, not this manually dequeued entry's disposal callback. Their behavior also differs: Invoicing throws on parse/validation failure; Notification's inspected notify consumer logs and returns for those failures. A normal return may permit completion under the binding's configuration. Specify whether invalid input should be dropped, dead-lettered or retried; logging alone is not a delivery policy. Do not log raw tokens, full private payloads or recipient data to make failures diagnosable.
+Functions-triggered consumers use the binding/runtime's settlement path, not the manual receiver API. Their behavior also differs: Invoicing throws on parse/validation failure; Notification's inspected notify consumer logs and returns for those failures. A normal return may permit completion under the binding's configuration. Specify whether invalid input should be dropped, dead-lettered or retried; logging alone is not a delivery policy. Do not log raw tokens, full private payloads or recipient data to make failures diagnosable.
 
 ## Optional dead-letter inspection
+
+<a id="rule-dead-letters"></a>
+
+<!-- rule:dead-letters -->
+Bind inspection to one authorized logical destination. Keep scan continuations separate from exact evidence references. Verify scope, identity and content before any repair decision. Inspection is read-only and cannot authorize replay.
+<!-- /rule -->
 
 Use `IDeadLetterInspector` from Niobium.Messaging for a read-only, explicitly
 configured logical destination. The Service Bus host supplies the already
@@ -191,7 +215,7 @@ A successful database write followed by a failed enqueue is a possible partial o
 
 At the Notification receipt release, every valid queued `NotifyCommand` uses
 durable submission for every tenant. The Notification service owns its retry
-and suppression rules. [Current Notification consumer](https://github.com/niobium-nz/Niobium.Notification/blob/8b110c03cb2ffd237adc07a2ee22038f199495c0/src/Niobium.Notification.Server/NotifyCommandConsumer.cs)
+and suppression rules. [Notification consumer at the receipt release](https://github.com/niobium-nz/Niobium.Notification/blob/8b110c03cb2ffd237adc07a2ee22038f199495c0/src/Niobium.Notification.Server/NotifyCommandConsumer.cs)
 
 A recovery wake can reuse the same ID as the original request. Broker duplicate-detection settings/windows must be compatible with that recovery design. Provider idempotency retention, ambiguous responses, lease ownership, deadlines and storage ETags also need tests. Do not call the system globally exactly-once merely because one provider supports an idempotency key.
 

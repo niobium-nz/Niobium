@@ -1,5 +1,7 @@
 # Dedicated existing-link invitation capability (source candidate)
 
+> Historical source review. For current registrations and authority boundaries, see [social adapters](../social-adapters.md). Release and live acceptance require separate evidence.
+
 Based on framework [91c778](https://github.com/niobium-nz/Niobium/commit/91c778f1e0bcf6a176ed6393b822bcc1b9cdd2b4).
 WAHA NOWEB 2026.11.1 exact [985aa2d source](https://github.com/devlikeapro/waha/tree/985aa2de9cadd2eb9320418b669da98ed69fba30).
 

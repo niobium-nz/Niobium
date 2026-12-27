@@ -16,48 +16,21 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.Profile
 ```
 
-### 2. Register Profile Services
-In your DI setup, use the provided dependency module:
+### 2. Choose the authentication mode
 
 ```csharp
 using Niobium.Platform.Profile;
-using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddCodPlatformProfile(options =>
-{
-    // Configure profile options as needed
-});
+builder.AddProfile(useServicePrincipalAuthentication: true);
 ```
 
-### 3. Use Platform Profile Services
-- **Profile Service:**
-  ```csharp
-  var profileService = serviceProvider.GetRequiredService<IPlatformProfileService>();
-  var profile = await profileService.GetProfileAsync(userId);
-  ```
-- **Dependency Module:**
-  The `DependencyModule` registers all required services for platform profile management.
+The host binds `ProfileOptions`. Configure `ProfileServiceHost` and `ProfileAppID` for workload calls. For client-token authentication call `builder.AddProfile(useServicePrincipalAuthentication: false)` explicitly to distinguish this adapter from the base registration. Choose the mode before the first registration.
 
-## How Niobium.Platform.Profile is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.Profile to:
-- Register and use platform profile services via DI.
-- Retrieve and update user profile data in a standardized way.
-- Extend profile management for business-specific needs.
+### 3. Use the typed service
 
-## Contributing
+Inject `IProfileService<T>` for `RetrieveAsync(tenant, user)` and `MergeAsync(tenant, user, profile)`. For authoritative reads and conditional first creation, inject `IAuthoritativeProfileService<T>`. The model must implement `IProfile`. See [Profile authority](https://github.com/niobium-nz/Niobium/blob/main/docs/profile-and-role-provisioning.md).
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+## Workload identity
 
 Service-principal Profile authentication is scoped to the configured container's
 immutable service host, resource and credential instance. Azure's credential
@@ -70,3 +43,11 @@ DefaultAzureCredential selection applies. Rebuild the service container for auth
 consumer may inject the shared `IAuthoritativeProfileService<T>` for fresh reads
 and conditional first creation; no separate HTTP stack or raw credential is
 needed. Existing ordinary profile operations retain their legacy behavior.
+
+## Contributing
+
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

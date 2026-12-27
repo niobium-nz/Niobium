@@ -16,47 +16,34 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.Notification.Email
 ```
 
-### 2. Register Email Notification Services
-In your DI setup, register the desired email notification client:
+### 2. Choose the client
+
+Use a concrete provider such as `Niobium.Platform.Notification.Email.Resend` or implement `GenericEmailNotificationClient.SendCoreAsync` in a derived class. Use the following registration only with synthetic development data.
 
 ```csharp
-using Niobium.Platform.Notification.Email;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Platform.Notification.Email;
 
-var services = new ServiceCollection();
-services.AddSingleton<IEmailNotificationClient, GenericEmailNotificationClient>();
-// Or for development/testing:
-services.AddSingleton<IEmailNotificationClient, DevelopmentEmailNotificationClient>();
+builder.Services.AddTransient<IEmailNotificationClient, DevelopmentEmailNotificationClient>();
 ```
 
-### 3. Send Email Notifications
-- **Send Email:**
-  ```csharp
-  var emailClient = serviceProvider.GetRequiredService<IEmailNotificationClient>();
-  var result = await emailClient.SendAsync(
-      new EmailAddress { DisplayName = "Sender", Address = "sender@example.com" },
-      new[] { "recipient@example.com" },
-      "Subject",
-      "Body HTML",
-      cancellationToken);
-  ```
+The development client performs no delivery and can log recipient details and message content in debug builds.
 
-## How Niobium.Platform.Notification.Email is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.Notification.Email to:
-- Register and use email notification clients via DI.
-- Send transactional and notification emails as part of business workflows.
-- Support both production and development/test email delivery scenarios.
+### 3. Submit an email
+
+```csharp
+// Inject IEmailNotificationClient as emailClient.
+var from = new EmailAddress { DisplayName = "Sender", Address = "sender@example.com" };
+bool accepted = await emailClient.SendAsync(from, new[] { "recipient@example.com" },
+    "Subject", "Body HTML", cancellationToken);
+```
+
+Interpret the result according to the configured provider. Handle lost responses separately from definitive rejection.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

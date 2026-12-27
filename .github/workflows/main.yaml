@@ -44,6 +44,9 @@ jobs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: ./.github/scripts/Detect-ChangedNuGetProjects.ps1 -BaseSha $env:BASE_SHA -HeadSha $env:HEAD_SHA -RunNumber '${{ github.run_number }}'
 
+    - name: Check agent guidance and project inventory
+      run: python3 -B -m unittest discover -s scripts -p test_documentation.py
+
     - name: Test Workflow Scripts
       shell: pwsh
       run: ./.github/scripts/tests/WorkflowScripts.Tests.ps1

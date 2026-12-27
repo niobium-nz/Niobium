@@ -17,50 +17,25 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.Blob
 ```
 
-### 2. Register Blob Storage Services in Dependency Injection
-In your DI setup:
+### 2. Register file access
 
 ```csharp
 using Niobium.Platform.Blob;
-using Microsoft.Extensions.DependencyInjection;
 
-var services = new ServiceCollection();
-services.AddBlob(options =>
-{
-    options.FullyQualifiedDomainName = "<your-storage-account.blob.core.windows.net>";
-    options.Key = "<your-storage-account-key>";
-    // Configure additional options as needed
-});
+builder.Services.AddFile(options =>
+    options.FullyQualifiedDomainName = "example.blob.core.windows.net");
 ```
 
-### 3. Grant Entitlements
-- **Role-based Entitlement:**
-  ```csharp
-  services.GrantBlobEntitlementTo(
-      sp => "MyRole",
-      Niobium.File.FilePermissions.Read,
-      sp => ["container1", "container2"],
-      sp => "<your-storage-account.blob.core.windows.net>");
-  ```
-- **Personalized Entitlement:**
-  ```csharp
-  services.GrantBlobPersonalizedEntitlementTo(
-      sp => "MyRole",
-      Niobium.File.FilePermissions.Read,
-      sp => ["container1"],
-      sp => "<your-storage-account.blob.core.windows.net>");
-  ```
+The server uses its own identity for ordinary operations. Bind `StorageBlobOptions` from trusted configuration if the server also needs a key for issuing SAS credentials.
+
+### 3. Review delegated access
+
+`AddBlobResourceTokenSupport` registers a control and issuer alongside Identity. Configure the host and its identity middleware, then review `GrantBlobEntitlementTo` or `GrantBlobPersonalizedEntitlementTo`. Check the resolved account because descriptor registration also reads conventional configuration. The standard SAS covers a container. A prefix within that container cannot isolate tenants. See [grant scope](https://github.com/niobium-nz/Niobium/blob/main/docs/resource-access.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

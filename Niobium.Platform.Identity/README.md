@@ -1,54 +1,28 @@
 # Niobium.Platform.Identity
 
-Niobium.Platform.Identity provides abstractions, dependency injection modules, and helpers for integrating identity and access management into .NET applications. It enables secure authentication, role management, and entitlement checks for business apps.
+Platform Identity registers bearer parsing, application exchange, role and entitlement evaluation, and resource-token issuance. The standalone Identity service owns user authentication.
 
-## What is this project about?
-- Defines interfaces and services for identity, authentication, and authorization.
-- Provides DI modules for registering identity services and configuration.
-- Supports role-based access control and entitlement management.
-- Used by consumer projects to standardize and secure identity integration.
+## Getting started
 
-## Getting Started
-
-### 1. Install the NuGet Package
-Add the package to your .NET project:
+```sh
 dotnet add package Niobium.Platform.Identity
-### 2. Register Identity Services in Dependency Injection
-In your application's startup or DI configuration:
+```
+
+```csharp
 using Niobium.Platform.Identity;
 
-builder.Services.AddPlatformIdentity(options =>
-{
-    options.DefaultRole = "User";
-    // Configure additional options as needed
-});
-### 3. Use Identity Services in Your Application
-using Niobium.Platform.Identity;
+var builder = WebApplication.CreateBuilder(args);
+builder.AddIdentity();
+// Register a repository backend and any required grant controls before Build.
+var app = builder.Build();
+app.UsePlatformIdentity();
+```
 
-public class MyService
-{
-    private readonly IIdentityService _identityService;
-    public MyService(IIdentityService identityService)
-    {
-        _identityService = identityService;
-    }
-    // Use _identityService for authentication, role checks, etc.
-}
-## Contributing
+For ASP.NET Core, bind `IdentityServiceOptions` on the host. For Functions, install `UsePlatformIdentity` on the middleware host and register the corresponding routes. Supply explicit issuer and audience settings, the assertion verification key, server signing secret, registered public client IDs and exact exchange resource. Configure the Role and Entitlement stores. See the [exchange configuration guide](https://github.com/niobium-nz/Niobium/blob/main/docs/rfc8693-exchange.md).
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
+The middleware can continue without an authenticated principal. Require explicit authorization for each protected operation. Direct resource grants also require an authorized control, issuer and backend rights.
 
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
-### Opt-in authority-owned role provisioning
+## Opt-in authority-owned role provisioning
 
 `AddEntitlementProvisioning` is a separate, explicit registration with an
 enumerated canonical role allowlist. It installs no endpoint, no default policy
@@ -107,3 +81,11 @@ entitlement descriptors remain unchanged. No new role grants, real-account
 setup, production data change or token/session revocation is implied by
 publishing this library. Validate synthetic TEST authority, exact policy,
 concurrent conditional changes and uncertain receipt recovery before activation.
+
+## Contributing
+
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

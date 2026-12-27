@@ -4,7 +4,7 @@ Niobium.Messaging provides core abstractions and base types for event-driven and
 
 ## What is this project about?
 - Defines interfaces and base types for domain events, event handlers, and messaging infrastructure.
-- Used as a foundational dependency by Niobium.Channel, Niobium.Channel.Profile, and other Niobium.* packages.
+- Provides shared contracts for Dapr and Service Bus adapters.
 - Enables event-driven architecture and decoupled business logic.
 
 ## Getting Started
@@ -30,18 +30,12 @@ public class InvoiceIssued : DomainEvent
 ```
 
 ### 3. Integrate with Other Niobium Packages
-Niobium.Messaging is automatically referenced by Niobium.Channel and other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts.
+Inject `IMessagePublisher<T>` for typed publication and implement `IMessageHandler<T>` for callbacks. Manual receive is an optional capability through `IManualMessagingReceiver<T>`. Explicitly acknowledge each successful delivery. Keep a stable ID across attempts and verify the configured adapter’s semantics. See [messaging and delivery](https://github.com/niobium-nz/Niobium/blob/main/docs/messaging.md).
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

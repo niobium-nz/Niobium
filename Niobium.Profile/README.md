@@ -17,41 +17,29 @@ dotnet add package Niobium.Profile
 ```
 
 ### 2. Use the Abstractions in Your Code
-Implement the interfaces and use the base types in your domain and infrastructure code:
+The existing `IProfile` interface requires these wire fields. Preserve their spelling for compatibility. For independent Table models, use business names and `EntityKey` attributes.
 
 ```csharp
 using Niobium.Profile;
 
 public class UserProfile : IProfile
 {
-    public string UserId { get; set; }
-    // ... other properties ...
+    public Guid PartitionKey { get; set; }
+    public Guid RowKey { get; set; }
+    public DateTimeOffset? Timestamp { get; set; }
+    public string? ETag { get; set; }
 }
 ```
 
 ### 3. Integrate with Other Niobium Packages
 Niobium.Profile is automatically referenced by Niobium.Channel.Profile and other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts.
 
-## Contributing
-
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
-### Authoritative Profile operations
+## Authoritative Profile operations
 
 Use `IAuthoritativeProfileService<T>` for fresh, authority-bound reads and
 conditional first creation. The dedicated container-owned transport disables redirects, cookies, ambient
 credentials and application retry handlers for this capability; generic/client-
-factory overrides cannot select its transport. normal `IProfileService<T>` read/merge
+factory overrides cannot select its transport. Normal `IProfileService<T>` read/merge
 remains available. A read returns Found with an exact application/subject-bound
 profile, Missing only on the Profile authority's explicitly marked absence,
 or a distinct access/rejected/invalid-response/unavailable outcome. Both read and create use no-cache/no-store requests; a positively aged
@@ -84,8 +72,8 @@ never an unconditional overwrite. Validate and authorize the product-specific
 registration in the owning domain; this capability does not enroll users or
 assign entitlements.
 
-The existing legacy Profile DI registration does not construct the dedicated
-transport. In Blazor WebAssembly the explicit authoritative capability uses a
+The base registration creates the dedicated transport only on resolution.
+Choose the Channel or Platform adapter to register typed services. In Blazor WebAssembly the explicit authoritative capability uses a
 dedicated browser Fetch handler and requires the host to supply supported browser
 request-option and streaming setters. For example, a Blazor app with the
 existing `Microsoft.AspNetCore.Components.WebAssembly.Http` extensions can set:
@@ -93,9 +81,10 @@ existing `Microsoft.AspNetCore.Components.WebAssembly.Http` extensions can set:
 ```csharp
 using Microsoft.AspNetCore.Components.WebAssembly.Http;
 
-services.AddProfile(options =>
+// The Niobium.Channel.Profile adapter also registers the typed client services.
+Niobium.Channel.Profile.DependencyModule.AddProfile(services, options =>
 {
-    // Set ProfileServiceHost and any existing application-specific options.
+    options.ProfileServiceHost = trustedProfileOrigin;
     options.SetBrowserAuthoritativeRequestOption =
         (request, name, value) => request.SetBrowserRequestOption(name, value);
     options.SetBrowserAuthoritativeResponseStreaming =
@@ -110,3 +99,11 @@ Unavailable before authenticating or sending a request. They never fall back to
 the legacy browser client; ordinary read/merge remain available. Validate the
 actual browser transport and CORS response header exposure against a synthetic
 TEST Profile authority before adopting browser authoritative operations.
+
+## Contributing
+
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

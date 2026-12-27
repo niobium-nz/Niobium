@@ -18,56 +18,31 @@ Add the package to your .NET project:
 dotnet add package Niobium.Platform.Notification
 ```
 
-### 2. Register Notification Services
-In your DI setup, use the provided dependency module:
+### 2. Register shared services and a channel
 
 ```csharp
-using Niobium.Platform.Notification;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Platform.Notification;
 
-var services = new ServiceCollection();
-services.AddCodPlatformNotification(options =>
-{
-    // Configure notification options, e.g., default channels, providers, etc.
-});
+builder.Services.AddPlatformNotification();
+builder.Services.AddTransient<INotificationChannel, MyNotificationChannel>();
 ```
 
-### 3. Use Notification Services
-- **Send Notification:**
-  ```csharp
-  var notificationService = serviceProvider.GetRequiredService<INotificationService>();
-  await notificationService.SendAsync(
-      channel: "Email", // or "SMS", "Push"
-      parameters: new NotificationParameters { /* ... */ },
-      cancellationToken);
-  ```
-- **Custom Channels:**
-  Implement `INotificationChannel` for custom notification logic and register it via DI.
+Supply a concrete channel implementation and its dependencies. The built-in channel repository uses `IQueryableRepository<OpenID>`. Register providers separately.
 
-### 4. Email, SMS, and Push Integration
-- **Email:**
-  Use the shared EmailNotificationChannel and select a separate provider package (e.g. Niobium.Platform.Notification.Email.SendGrid) only at composition.
-- **SMS:**
-  Use `SMSNotificationChannel` and related types for SMS delivery.
-- **Push:**
-  Use `PushNotificationChannel` for push notification scenarios.
+### 3. Dispatch a template
 
-## How Niobium.Platform.Notification is Consumed
-Consumer projects (e.g., Niobium.Invoicing.Core) use Niobium.Platform.Notification to:
-- Register and use notification services and channels via DI.
-- Send transactional and workflow notifications across multiple channels.
-- Extend notification logic with custom channels and templates.
+```csharp
+// Inject Niobium.Platform.Notification.INotificationService as notifications.
+var result = await notifications.SendAsync(brand, user, context, templateID, parameters);
+```
+
+The service evaluates channels by level. Check the operation result and distinguish successful submission from recipient delivery. Use the separate `IEmailNotificationClient` contract for simple email. For templated SendGrid requests, select `Niobium.Platform.Notification.Email.SendGrid` at composition.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.

@@ -8,6 +8,12 @@ contracts and any compatibility work still required.
 
 ## Name the business value, then map the storage role
 
+<a id="rule-models"></a>
+
+<!-- rule:models -->
+Give Table keys business names and annotate the storage roles. Keep identity, fingerprints, wire encoding and file references private to the model. Preserve deployed bytes and JSON names. Stage legacy renames separately with old vectors and adapter round trips.
+<!-- /rule -->
+
 Use names such as `Tenant`, `ID`, `Account` or `Period` according to what the value
 actually represents. Do not name a business-model property `PartitionKey` or
 `RowKey` merely because Azure Table Storage uses that column name. A composite
@@ -82,10 +88,9 @@ comparison or value-producing operation that callers need.
 
 The companion Notification implementation at
 [revision `12fd243`](https://github.com/niobium-nz/Niobium.Notification/tree/12fd2438f46bf701111e81c374ba8f55a33542d9/src/Niobium.Notification.Core/Delivery)
-illustrates the intended boundary. This revision is pending review when this
-guide is written; it is not the older inspected consumer baseline or evidence of
-a production deployment. The example and representation APIs described below
-refer to that exact companion revision:
+illustrates the intended boundary. This revision was pending review during
+the original investigation. The example applies only to that revision and
+establishes no deployment status.
 
 ```csharp
 NotificationSubmission request = NotificationSubmission.Create(command);
@@ -153,8 +158,8 @@ failure behavior rather than assuming the refactor fixes it.
 
 ## Legacy contracts awaiting a separate rollout
 
-The owner explicitly selected Notification implementation plus documentation now;
-the following existing contracts were inventoried, not renamed in this delivery.
+The original Notification review recorded these contracts at the revisions below.
+Check the current owning repository before planning any rename.
 Their generic names are legacy compatibility debt, not approved examples for new
 models. Review their consumers and serialization before choosing the final names.
 

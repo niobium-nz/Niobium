@@ -1,6 +1,6 @@
 # RFC 8693 application-token exchange and adoption
 
-[Documentation index](README.md) | [Cross-repository review and completion status](authentication-redesign-review.md)
+[Documentation index](README.md) | [Historical cross-repository review](authentication-redesign-review.md)
 
 **Status:** [Framework PR #10](https://github.com/niobium-nz/Niobium/pull/10) shipped the breaking exchange contract in [Platform.Identity 5.0.0](https://www.nuget.org/packages/Niobium.Platform.Identity/5.0.0). The [standalone Identity service contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md) defines the upstream application-bound assertion. The exchange is not an MCP authorization server. The original 5.0.0 release is historical. [Framework #21](https://github.com/niobium-nz/Niobium/issues/21) completed the later shared single-handler migration support in signed packages 5.0.120. [Identity's coordinated rollout ledger](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/rollout-and-acceptance.md#shared-exchange-repair-24-december-2026) records actual Invoicing adoption, matching local Release Portal browser verification, and ordinary read-only production deployment evidence. This does not qualify every current consumer, a hosted Portal or real elapsed browser expiry; verify the exact versions and remaining gates.
 
@@ -27,6 +27,12 @@ flowchart LR
 Arrows show responsibilities and reuse, not a complete ProjectReference graph. Browser/server library presence does not deploy a UI or authentication service. Profile adapters retain their distinct workload/client-token modes; the Invoicing server must preserve workload mode. Use the canonical Identity guide for those trust boundaries.
 
 ## Released framework APIs and behavior
+
+<a id="rule-exchange"></a>
+
+<!-- rule:exchange -->
+Use the shared POST form and no-store OAuth JSON response. Bind the public client, exact resource, registered application and signed assertion before eligibility or grants. Reject application tokens at scoped endpoints. Upgrade clients before enabling RFC subject-error migration.
+<!-- /rule -->
 
 | Component | Responsibility | Important limit |
 | --- | --- | --- |
@@ -106,11 +112,17 @@ A public client ID identifies a registration; it does not authenticate a confide
 
 ## Host and client migration
 
+<a id="rule-login"></a>
+
+<!-- rule:login -->
+Use the typed challenge or PIN client for the chosen method. Verified email binds the original mailbox, challenge ID and eight digits. CompleteLoginAsync exchanges the assertion. Keep pending credentials in memory, disable redirects and unsafe retries, and test renewal, account switching and logout.
+<!-- /rule -->
+
 Functions consumers must expose a POST route matching the configured endpoint and fail closed when middleware does not handle it. Their old GET-only binding and empty success fallback are not repaired by installing a package. A service that combines authorization-code and exchange grants needs an intentional grant dispatcher, not generic middleware that rejects the other grant or all scopes.
 
 Channel's exchange method no longer reads a token from the `Authorization` response header. Its Identity authentication method and resource-token method remain separate protocols. Update server and client packages together; the owner-approved breaking cutover does not require two permanent dialects.
 
-For standalone Identity verified-email login, inject IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential> and call BeginAsync(email), then RedeemAsync(new(email, challengeId, code)). The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
+For standalone Identity verified-email login, inject `IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>`. Call `BeginAsync(email)`, then `RedeemAsync(new(email, challengeId, code))` with the original mailbox, challenge ID and eight ASCII digits including any leading zeroes. The legacy [EmailLogin component](../Niobium.Channel.Identity.Blazor/EmailLogin.razor) accepts six digits and cannot perform this flow. The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
 
 The shared client uses source-generated JSON metadata for challenge, exchange and resource-signature wire contracts, including in trimmed Blazor builds. The host UI keeps the challenge/application/mailbox in its pending transaction and obtains the assertion once. Injectable `IVerifiedIdentityAuthenticator.CompleteLoginAsync(assertion, remember)` exchanges that assertion using the same shared transport and establishes ordinary session state only on success; a returned `LoginResult.Error == "registration_required"` permits the UI to call its own protected registration domain API, then retry the same assertion without spending another email challenge. The pending assertion remains caller-owned in memory, not in browser storage or logs. Backend verification of the assertion and grants remains authoritative. Existing `IAuthenticator` login integrations remain source-compatible. In the Blazor WebAssembly client DI provider, the authentication state provider and update event handler alias the same per-browser instance, so sign-in/logout updates protected views without a forced browser reload. This browser singleton composition is not a multi-user server identity-state design. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover exact transport, rejected challenge/redemption, error/retry without duplicate challenge, and the remember choice across automatic renewal, resource-signature caching, reopening, and logout. A session is restored only when a saved Identity assertion exists; stray persisted grants from an older non-remembered session are cleared instead of restoring that session.
 
@@ -208,7 +220,7 @@ to `IVerifiedIdentityAuthenticator.CompleteLoginAsync`. The common transport
 applies credential endpoint, redirect/cache and retry restrictions to both.
 No additional method is installed or implied merely by AuthenticationKind.
 
-Standalone Identity POST PIN login uses IIdentityAssertionClient<PasswordIdentityCredential>;
+Standalone Identity POST PIN login uses `IIdentityAssertionClient<PasswordIdentityCredential>`;
 it shares secure transport and bounded assertion parsing with verified email. The older GET
 RequestIDTokenAsync supports its existing legacy protocol and is not a substitute for PIN POST.
 

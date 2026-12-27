@@ -1,5 +1,24 @@
 # Working in Niobium
 
+## Find the relevant rules first
+
+From the repository root, run `python3 scripts/doc_context.py --task 'short non-sensitive task'`
+and/or pass affected repository-relative paths before planning, resuming work,
+making changes and handing off.
+
+```sh
+python3 scripts/doc_context.py --task 'verified email' Niobium.Channel.Identity/VerifiedEmailChallengeClient.cs
+```
+
+Read the matched guides, applicable package [READMEs](docs/package-catalog.md),
+scoped instructions and named tests or source files. Repeat with new paths as
+scope changes. When no route matches, use the [documentation index](docs/README.md)
+and inspect the owning code. See [agent guidance](docs/development/agent-guidance.md)
+for keeping the routes current. Keep the rules, tests checked, remaining gaps and
+release implications in the handoff. Retrieval does not authorize external actions.
+
+## Ownership and delivery
+
 Read [model names and contract ownership](docs/model-contracts.md) before adding or
 changing a Table model, key, fingerprint, serialized shape or file reference.
 Use business property names with EntityKey attributes. Models privately own their
@@ -62,10 +81,6 @@ and package versions inspected and distinguishes current behavior from follow-up
 
 ## Azure resource naming
 
-Use `rg-niobium-<service-slug>-<env>` for resource groups and
-`<prefix>-<abbr>-<env>` for named service resources such as Functions and
-vaults. Functions deployment packages use `<prefix>sts<env>` and application
-data uses `<prefix>std<env>`. Check the consuming service's Bicep for its
-`AzureWebJobsStorage` runtime endpoints.
-Use the owning service's approved slug and compact prefix when adding deployment examples to the framework.
-[Azure naming guide](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md) · [Current DevOps documentation](https://github.com/niobium-nz/Niobium.DevOps/tree/main/docs)
+Follow [Azure resource naming](docs/architecture-and-conventions.md#azure-resource-naming)
+before adding deployment examples. Check the owning service's approved slug,
+prefix, storage endpoints and current DevOps guidance.

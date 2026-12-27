@@ -6,7 +6,7 @@ Niobium.Platform.Captcha.ReCaptcha provides Google reCAPTCHA v3/v2 integration a
 
 - Implements the `IVisitorRiskAssessor` interface for Google reCAPTCHA, supporting token validation and risk scoring.
 - Provides a DI module for easy registration and configuration in .NET and Azure Functions projects.
-- Supports multi-tenant secret management and development-mode bypass.
+- Supports hostname-based secret lookup and a permissive pre-production assessor.
 - Enables secure, extensible bot protection and risk assessment for consumer projects.
 
 ## Getting Started
@@ -17,92 +17,30 @@ Niobium.Platform.Captcha.ReCaptcha provides Google reCAPTCHA v3/v2 integration a
 dotnet add package Niobium.Platform.Captcha.ReCaptcha
 ```
 
-### 2. Register Captcha Services
-
-In your application's DI setup, use the provided extension method:
+### 2. Configure the host
 
 ```csharp
 using Niobium.Platform.Captcha.ReCaptcha;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddCaptcha(options =>
-{
-    options.IsDisabled = false;
-    options.Secrets = new Dictionary<string, string>
-    {
-        ["tenant1"] = "<your-recaptcha-secret-for-tenant1>",
-        ["tenant2"] = "<your-recaptcha-secret-for-tenant2>"
-    };
-});
+builder.AddCaptcha();
 ```
 
-Or, for Azure Functions:
+Bind `CaptchaOptions.Secrets` through private configuration. The Google assessor looks up the uppercase hostname, then its underscore form and matching suffixes. Verify the expected hostname and effective mapping for each site. The service collection overload accepts a configuration delegate. Populate the existing `Secrets` dictionary there.
+
+### 3. Assess a visitor
 
 ```csharp
-using Niobium.Platform.Captcha.ReCaptcha;
-
-var host = new HostBuilder()
-    .ConfigureFunctionsWorkerDefaults(worker =>
-    {
-        worker.Services.AddCaptcha(options =>
-        {
-            options.IsDisabled = false;
-            options.Secrets = new Dictionary<string, string>
-            {
-                ["tenant1"] = "<your-recaptcha-secret-for-tenant1>",
-                ["tenant2"] = "<your-recaptcha-secret-for-tenant2>"
-            };
-        });
-    })
-    .Build();
+// Inject IVisitorRiskAssessor as riskAssessor.
+bool accepted = await riskAssessor.AssessAsync(token, hostname: trustedHostname,
+    clientIP: verifiedAddress, cancellationToken: cancellationToken);
 ```
 
-### 3. Configure Captcha Options
-
-Add your reCAPTCHA secrets and settings to your configuration (e.g., appsettings.json):
-
-```json
-{
-  "CaptchaOptions": {
-    "IsDisabled": false,
-    "Secrets": {
-      "tenant1": "<your-recaptcha-secret-for-tenant1>",
-      "tenant2": "<your-recaptcha-secret-for-tenant2>"
-    }
-  }
-}
-```
-
-### 4. Use the Visitor Risk Assessor
-
-**Example: Assessing a Captcha Token**
-
-```csharp
-var riskAssessor = serviceProvider.GetRequiredService<IVisitorRiskAssessor>();
-bool isLowRisk = await riskAssessor.AssessAsync(token, requestID: "req-123", tenant: "tenant1", clientIP: "1.2.3.4");
-```
-
-If `IsDisabled` is true or in development mode, all requests are considered low risk.
-
-## How Niobium.Platform.Captcha.ReCaptcha is Consumed
-
-Consumer projects (such as Niobium.Invoicing) use Niobium.Platform.Captcha.ReCaptcha to:
-
-- Register and use Google reCAPTCHA risk assessment via DI.
-- Secure APIs and endpoints with tenant-aware bot protection.
-- Integrate risk assessment into business logic and validation flows.
+The default failure path can throw. The host overload selects a permissive assessor in pre-production and `IsDisabled` can select it explicitly. Verify the environment and resolved implementation. A risk assessment cannot establish user identity or tenant ownership.
 
 ## Contributing
 
-Contributions are welcome! To contribute:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with clear commit messages
-4. Submit a pull request
-
-Please ensure your code follows the existing style and includes appropriate tests and documentation.
+Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/niobium-nz/Niobium/blob/main/LICENSE) file for details.
