@@ -7,10 +7,16 @@ These are trusted host configuration, not request data; create a new host for a
 deployment-level authority change rather than mutating provider configuration
 continuously. SDK HTTP transport retains efficient connection reuse.
 
-Delegated operations verify current permissions, obtain a fresh resource token,
-and construct a fresh lightweight client. No process-global SAS/credential or
-resource-name cache spans authorization contexts. Provider clients and tokens
-are not logged. The framework does not expand access or change grant policy.
+Delegated acquisitions re-evaluate permissions from the authenticator's
+available claims, call resource-token retrieval, and construct a fresh
+lightweight SDK client. The adapters do not retain delegated SAS-bearing
+SDK clients in a process-global or configured-host cache. A valid cached
+access JWT or unexpired resource signature may still be returned by the
+authenticator; a fresh client does not guarantee a new issuer request or
+current server-side revocation. The separate [authenticator state](security-and-tokens.md#client-side-token-state)
+still needs principal isolation and logout/account-switch checks. Provider
+clients and tokens are not logged. The framework does not expand access or
+change grant policy.
 
 Synthetic tests cover independent actual DI hosts, stable same-host client reuse,
 concurrent acquisitions, configuration differences and delegated permission/token
