@@ -170,6 +170,68 @@ the **entire** requested mutation. `PossiblyCommitted` includes partial success
 and ambiguous submission; it is not proof of failure or permission to retry.
 Do not classify arbitrary nested SDK/HTTP failures as definitive rejection.
 StorageTable opts in via `ReportSemanticFailures` (default off), switches
-mutation requests to single-attempt conditional writes, and retains existing read
+built-in mutation requests to single-attempt writes, and retains existing read
 retry policy. Adopt with explicit recovery/fencing tests and preserve native
 errors for restricted diagnostics during transitional legacy operation.
+
+#### StorageTable method-level behavior
+
+The following contract describes the legacy behavior retained from the
+5.0.142 consumer floor, the semantic mode introduced in #42 (5.0.160), and the
+point-retrieval correction in [#57](https://github.com/niobium-nz/Niobium/issues/57).
+This is specific to CloudTableRepository, not every legacy IRepository implementation.
+
+| Inspected/released baseline | Evidence and consumer implication |
+| --- | --- |
+| Identity's Database.StorageTable 5.0.142 | [Matching source 59ca7757](https://github.com/niobium-nz/Niobium/blob/59ca77572d04ce58fc0ed1384420fce05dbbc494/Niobium.Database.StorageTable/CloudTableRepository.cs), legacy nullable point read and exception shapes. |
+| Semantic mode 5.0.160 | [#42 verified release](https://github.com/niobium-nz/Niobium/issues/42#issuecomment-8082798971), [merged source 319b090d](https://github.com/niobium-nz/Niobium/tree/319b090d11a345e296048686d3c9f8630986add6); explicit default-off behavior. |
+| Shared HTTP failure boundary 5.0.169 | [#48 verified release](https://github.com/niobium-nz/Niobium/issues/48#issuecomment-8083697626), [merged source 665f6939](https://github.com/niobium-nz/Niobium/tree/665f6939d733d34b7f75e57cd858a73d11df641f); Platform.StorageTable depends on Database.StorageTable 5.0.164 and Platform.Identity 5.0.169, with shared Abstractions/Helper 5.0.160. |
+| Corrected semantic point retrieval | [#57](https://github.com/niobium-nz/Niobium/issues/57) implementation in this source; verify its separately published signed floor and subsequent [consumer handoff #61](https://github.com/niobium-nz/Niobium/issues/61) before adoption. |
+
+Prior release records are not fresh re-verification of packages or proof that
+a consumer is using them. Check the actual restored dependency graph,
+[package upgrades](package-upgrades.md) and [Identity's repository adoption #40](https://github.com/niobium-nz/Niobium.Identity/issues/40)
+and [documentation #41](https://github.com/niobium-nz/Niobium.Identity/issues/41).
+The consumer must test missing-table behavior and all active host handlers before
+enabling semantic mode.
+
+| Operation | Legacy mode (default) | Semantic mode |
+| --- | --- | --- |
+| `RetrieveAsync(partition,row,fields)`, `ExistsAsync(partition,row)` | SDK nullable get returns null/false on 404, including a missing table; other native request failures are wrapped in `HttpRequestException` with status and inner exception | Confirmed entity absence alone returns null/false. Missing table is Unavailable; unresolved 404 is Unknown; other failures use typed read classification. Typed read failures have NotApplicable |
+| Paged `GetAsync`, streaming `GetAsync` | Native SDK failure during request/enumeration | Typed read failure, NotApplicable; results are not proof that a failed later page completed |
+| `CreateAsync`, `UpdateAsync`, `DeleteAsync` | Existing native/wrapped/aggregate failures and legacy retry behavior | Typed failure plus whole-operation NotCommitted or PossiblyCommitted evidence; no change to public method signatures |
+| Explicit success-if-missing delete | Existing suppression/transaction behavior | Individually performed conditional deletes; only supported entity-absence responses on proven single-attempt clients suppress failure; a preceding success can still make the entire request partially committed |
+| Cancellation | Existing operation cancellation/SDK behavior | Reads preserve cancellation; writes classify cancellation, with original cause and uncertainty when submission may have occurred |
+
+Semantic point reads preserve the partition-scoped Query client and selected
+fields. The SDK's throwing point-get retains provider error evidence.
+Microsoft [Table Storage error codes](https://learn.microsoft.com/rest/api/storageservices/table-service-error-codes)
+distinguish EntityNotFound and TableNotFound. The generic ResourceNotFound
+code is not entity-specific, and [Azurite's point handler](https://github.com/Azure/Azurite/blob/v3.35.0/src/table/handlers/TableHandler.ts)
+uses it for absent rows. For this code only, the adapter checks the same
+exact partition/row through a bounded query on the existing client (one
+complete page, at most one row). An exact JSON result collection is required:
+the pinned SDK otherwise normalizes a missing/null collection to empty.
+A purported success with explicit provider error metadata is a typed failure,
+not presence or absence. A completed empty result confirms absence;
+a present row is the later observation. An incomplete or contradictory
+result, other unknown 404, or failure obtaining the scoped client cannot
+become a missing entity. This guarded adapter contract does not normalize
+arbitrary errors in caller code, custom overrides or caller enumeration.
+No table-management/list permission or preliminary table-existence request is
+added. The broader query/write classifications
+and legacy retry policy remain unchanged.
+
+A backend AccessDenied says the data dependency refused the operation; it
+is not proof that an application caller failed a business permission check.
+Do not use an HTTP status, dependency failure, or ambiguous read to decide
+that a row may safely be recreated. At an HTTP boundary use the existing
+[typed HTTP failure boundary](../Niobium.Platform/README.md#unhandled-repository-failures-at-the-http-boundary).
+Do not expose provider details in public responses, or conceal a failed
+mutation from a queue/trigger as success.
+
+For the separate public API boundary, [Identity #42's approved target](https://github.com/niobium-nz/Niobium.Identity/issues/42#issuecomment-8143522130)
+treats received Profile GET 404 as absence after consumer adoption; raw
+storage 404 remains the adapter's responsibility. Recognizing absence does
+not establish authority or permit an unconditional write. The example and
+its migration do not establish a deployed consumer state.

@@ -11,7 +11,7 @@
     "id": "capabilities",
     "title": "Design a shared capability or provider adapter",
     "guide": "capability-contracts.md",
-    "terms": ["capability", "capabilities", "provider adapter", "provider DTO", "shared contract", "vendor", "infrastructure adapter", "provider neutral", "new interface", "provider specific"],
+    "terms": ["capability", "capabilities", "provider adapter", "provider DTO", "shared contract", "vendor", "infrastructure adapter", "provider neutral", "new interface", "provider specific", "reuse first", "existing capability", "framework duplication", "shared adapter boundary", "reuse existing design", "replace inherited implementation", "framework gap"],
     "paths": ["Niobium.SNS/*", "Niobium.Device/*", "Niobium.Messaging/I*.cs", "Niobium.File/I*.cs", "Niobium.Profile/I*.cs", "Niobium.*/*.csproj"],
     "tests": ["tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs", "tests/Niobium.Platform.Tests/PublicFacebookProviderTests.cs"]
   },
@@ -43,9 +43,9 @@
     "id": "failures",
     "title": "Handle uncertain writes and HTTP failures",
     "guide": "domain-data-access.md",
-    "terms": ["RepositoryFailureException", "ReportSemanticFailures", "semantic failures", "PossiblyCommitted", "write outcome", "storage failure", "repository failures", "HTTP boundary", "error handling", "503", "uncertain write"],
+    "terms": ["RepositoryFailureException", "ReportSemanticFailures", "semantic failures", "PossiblyCommitted", "write outcome", "storage failure", "repository failures", "HTTP boundary", "error handling", "503", "uncertain write", "point retrieval", "missing table", "missing entity", "ResourceNotFound", "CloudTableRepository", "RetrieveAsync", "ExistsAsync", "ErrorHandlingMiddleware"],
     "paths": ["*RepositoryFailure*", "*StorageTableFailure*", "*CloudTableRepository*", "*StorageTableOptions*", "*ErrorHandlingMiddleware*", "*FunctionMiddlewareAdaptor*", "Niobium.Platform/Http*Result.cs"],
-    "tests": ["tests/Niobium.Platform.Tests/RepositoryFailureTests.cs", "tests/Niobium.Platform.Tests/RepositoryHttpBoundaryTests.cs"]
+    "tests": ["tests/Niobium.Platform.Tests/RepositoryFailureTests.cs", "tests/Niobium.Platform.Tests/RepositoryFailurePointReadTests.cs", "tests/Niobium.Platform.Tests/RepositoryHttpBoundaryTests.cs"]
   },
   {
     "id": "security",

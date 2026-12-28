@@ -1,6 +1,6 @@
 # Consumer patterns: Store, Notification and Invoicing
 
-The examples below are pinned to the [reviewed commits](README.md#evidence-baseline). They show how applications compose Niobium, not a certification that every path is production-hardened. Consumer package references differ from current framework source; verify the resolved package graph before copying an API or relying on an implementation detail.
+The examples below are pinned to the [reviewed commits](README.md#evidence-baseline). They show how applications compose Niobium, not a certification that every path is production-hardened. Consumer package references differ from current framework source; verify the resolved package graph before copying an API or relying on an implementation detail. Use [reuse-first design review](capability-contracts.md#reuse-first-review) before replacing a shared pattern.
 
 The delivery rows and Notification delivery example use the released
 Notification revision `8b110c03cb2ffd237adc07a2ee22038f199495c0`. The remaining composition

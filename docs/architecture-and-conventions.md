@@ -69,6 +69,13 @@ Keep related business settings together; keep provider credentials at the provid
 
 Some adapters also consult conventional configuration keys. Read their constants and factory rather than guessing the binding behavior. Development detection changes credentials and can select a logging-only messaging broker. Check the actual environment classification before diagnosing missing messages.
 
+Keep hosted business behavior environment-neutral; CI/CD supplies the matching
+endpoint, workload selector and provider options through normal host configuration.
+Validate the required options and preserve authorization boundaries. Do not infer
+environment or alternative authority from resource-name strings, or silently switch
+delivery mode when settings are missing. Explicit local test doubles remain
+separate from hosted behavior. Follow [reuse-first review](capability-contracts.md#reuse-first-review).
+
 Recommended practice: require production-critical configuration at startup, supply secrets through the deployment's approved secret mechanism, and fail clearly on an incomplete environment. The framework options validators do not enforce every security policy, issuer/audience choice or infrastructure prerequisite.
 
 ## Coding and compatibility rules
