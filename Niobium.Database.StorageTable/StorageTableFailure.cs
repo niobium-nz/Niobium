@@ -7,6 +7,17 @@ internal static class StorageTableFailure
     internal static RepositoryFailureException Read(Exception error)
         => new(Classify(error), RepositoryWriteOutcome.NotApplicable, error);
 
+    internal static RepositoryFailureException PointRead(Exception error)
+    {
+        // Unlike a write or wider query, a point read must not report an
+        // ambiguous resource/dependency absence as a missing business entity.
+        RepositoryFailureKind kind = error is RequestFailedException { Status: 404, ErrorCode: "TableNotFound" }
+            ? RepositoryFailureKind.Unavailable
+            : Classify(error);
+        return new(kind == RepositoryFailureKind.Missing ? RepositoryFailureKind.Unknown : kind,
+            RepositoryWriteOutcome.NotApplicable, error);
+    }
+
     internal static RepositoryFailureException Write(Exception error, bool previousWriteConfirmed,
         bool submitted, bool singleAttempt)
     {

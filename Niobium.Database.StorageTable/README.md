@@ -62,6 +62,15 @@ with the original cancellation retained internally. Do not infer retry safety
 from the kind alone. Reconcile potentially committed work before retry or
 release of a durable business fence.
 
+Semantic point retrieval returns null/false only for confirmed entity absence.
+A missing table is Unavailable, an unresolved 404 is Unknown and backend
+permission failures are AccessDenied; read failures have NotApplicable.
+The adapter preserves the same partition-scoped client and selected fields,
+using a bounded exact-key query only when the provider returns the ambiguous
+common ResourceNotFound response. Legacy nullable-get behavior is unchanged.
+See the [method-level repository contract](../docs/domain-data-access.md#storagetable-method-level-behavior)
+and verify the exact signed package floor before migrating a consumer.
+
 Opted-in built-in mutation clients disable SDK retries; read clients retain the
 configured retry policy. Existing create/replace/version conditions and
 partition transaction batches remain; success-if-missing deletion in opted-in

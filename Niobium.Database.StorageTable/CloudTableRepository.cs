@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Niobium.Database.StorageTable
@@ -24,15 +25,14 @@ namespace Niobium.Database.StorageTable
 
         public async Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default)
         {
+            if (clientFactory.ReportSemanticFailures)
+                return await ReadSemanticPointAsync(partitionKey, rowKey, minimumSelects, entity => entity != null, cancellationToken);
+
             try
             {
                 TableClient table = await GetTableAsync(DatabasePermissions.Query, partitionKey, cancellationToken);
                 NullableResponse<EntityDictionary> response = await table.GetEntityIfExistsAsync<EntityDictionary>(partitionKey, rowKey, select: minimumSelects, cancellationToken: cancellationToken);
                 return response.HasValue;
-            }
-            catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
-            {
-                throw StorageTableFailure.Read(e);
             }
             catch (RequestFailedException e)
             {
@@ -44,6 +44,9 @@ namespace Niobium.Database.StorageTable
 
         public async Task<T?> RetrieveAsync(string partitionKey, string rowKey, IList<string>? fields = null, CancellationToken cancellationToken = default)
         {
+            if (clientFactory.ReportSemanticFailures)
+                return await ReadSemanticPointAsync(partitionKey, rowKey, fields, entity => entity?.FromTableEntity<T>(), cancellationToken);
+
             try
             {
                 TableClient table = await GetTableAsync(DatabasePermissions.Query, partitionKey, cancellationToken);
@@ -51,15 +54,151 @@ namespace Niobium.Database.StorageTable
 
                 return response.HasValue ? response.Value!.FromTableEntity<T>() : default;
             }
-            catch (Exception e) when (clientFactory.ReportSemanticFailures && e is not OperationCanceledException)
-            {
-                throw StorageTableFailure.Read(e);
-            }
             catch (RequestFailedException e)
             {
                 string errorMessage = $"An Error occurred with status code {e.Status} while retrieving entity {partitionKey} -> {rowKey}: {e.Message}";
                 logger?.LogWarning(errorMessage);
                 throw new HttpRequestException(errorMessage, inner: e, statusCode: (HttpStatusCode)e.Status);
+            }
+        }
+
+        private async Task<TResult> ReadSemanticPointAsync<TResult>(string partitionKey, string rowKey,
+            IList<string>? fields, Func<EntityDictionary?, TResult> project, CancellationToken cancellationToken)
+        {
+            try
+            {
+                // Only a provider response to this exact point operation may establish entity
+                // absence. A missing dependency during client acquisition is not an empty row.
+                TableClient table = await GetTableAsync(DatabasePermissions.Query, partitionKey, cancellationToken);
+                EntityDictionary? entity;
+                try
+                {
+                    Response<EntityDictionary> response = await table.GetEntityAsync<EntityDictionary>(
+                        partitionKey, rowKey, select: fields, cancellationToken: cancellationToken);
+                    if (response.GetRawResponse().IsError)
+                        throw new RequestFailedException(response.GetRawResponse());
+                    if (response.GetRawResponse().Status != 200)
+                        throw new InvalidOperationException("Point retrieval returned an unexpected success status.");
+                    using JsonDocument receipt = ParseSuccessfulPointResponse(response.GetRawResponse(), entityResponse: true);
+                    entity = response.Value ?? throw new InvalidOperationException("Point retrieval returned no entity.");
+                    ValidatePointResult(entity, partitionKey, rowKey, fields);
+                }
+                catch (RequestFailedException error) when (error.Status == 404 && error.ErrorCode == "EntityNotFound")
+                {
+                    entity = null;
+                }
+                catch (RequestFailedException error) when (error.Status == 404 && error.ErrorCode == "ResourceNotFound")
+                {
+                    // Azure Table's common ResourceNotFound is not entity-specific; Azurite
+                    // also uses it for an absent row. Confirm with the same partition-scoped
+                    // client and an exact-key query, not a table-existence permission or probe.
+                    entity = await ConfirmPointByQueryAsync(table, partitionKey, rowKey, fields, cancellationToken);
+                }
+
+                return project(entity);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                throw StorageTableFailure.PointRead(error);
+            }
+        }
+
+        private static async Task<EntityDictionary?> ConfirmPointByQueryAsync(TableClient table,
+            string partitionKey, string rowKey, IList<string>? fields, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string filter = TableClient.CreateQueryFilter($"PartitionKey eq {partitionKey} and RowKey eq {rowKey}");
+            AsyncPageable<EntityDictionary> query = table.QueryAsync<EntityDictionary>(
+                filter: filter, maxPerPage: 2, select: fields, cancellationToken: cancellationToken);
+            await using IAsyncEnumerator<Page<EntityDictionary>> pages =
+                query.AsPages().GetAsyncEnumerator(cancellationToken);
+            bool received = await pages.MoveNextAsync();
+            if (!received)
+                throw new InvalidOperationException("Exact-key query returned no page.");
+
+            Page<EntityDictionary> page = pages.Current;
+            if (page.GetRawResponse().IsError)
+                throw new RequestFailedException(page.GetRawResponse());
+            if (page.GetRawResponse().Status != 200 || page.ContinuationToken != null || page.Values.Count > 1)
+                throw new InvalidOperationException("Exact-key query did not establish a complete unique result.");
+            // The pinned SDK normalizes missing/null value arrays to empty. A
+            // successful status alone cannot turn a malformed receipt into absence.
+            ValidateExactQueryResponse(page);
+            if (page.Values.Count == 0)
+                return null;
+
+            EntityDictionary entity = page.Values[0] ?? throw new InvalidOperationException("Exact-key query returned an empty entity.");
+            ValidatePointResult(entity, partitionKey, rowKey, fields);
+            return entity;
+        }
+
+        private static void ValidateExactQueryResponse(Page<EntityDictionary> page)
+        {
+            using JsonDocument document = ParseSuccessfulPointResponse(page.GetRawResponse(), entityResponse: false);
+            int arrays = 0;
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (!String.Equals(property.Name, "value", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!property.NameEquals("value") || ++arrays != 1
+                    || property.Value.ValueKind != JsonValueKind.Array
+                    || property.Value.GetArrayLength() != page.Values.Count)
+                    throw new InvalidOperationException("Exact-key query returned a malformed collection.");
+            }
+            if (arrays != 1)
+                throw new InvalidOperationException("Exact-key query omitted its result collection.");
+        }
+
+        private static JsonDocument ParseSuccessfulPointResponse(Response response, bool entityResponse)
+        {
+            // A positive status with an explicit provider error is contradictory,
+            // not evidence of presence or absence. Never surface the raw receipt.
+            if (response.Headers.TryGetValue("x-ms-error-code", out _))
+                throw new InvalidOperationException("Point read returned contradictory provider error metadata.");
+            JsonDocument document = JsonDocument.Parse(response.Content.ToMemory());
+            try
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException("Point read returned a malformed response.");
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    // An ordinary entity can legitimately have a scalar custom
+                    // property named Error. OData error envelopes are not entities.
+                    if (String.Equals(property.Name, "odata.error", StringComparison.OrdinalIgnoreCase)
+                        || String.Equals(property.Name, "@odata.error", StringComparison.OrdinalIgnoreCase)
+                        || (String.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)
+                            && (!entityResponse || property.Value.ValueKind == JsonValueKind.Object)))
+                        throw new InvalidOperationException("Point read returned contradictory provider error metadata.");
+                }
+                return document;
+            }
+            catch
+            {
+                document.Dispose();
+                throw;
+            }
+        }
+
+        private static void ValidatePointResult(EntityDictionary entity, string partitionKey, string rowKey,
+            IList<string>? fields)
+        {
+            // A selected projection may omit keys. Every returned key must be
+            // exact, and a requested key must not silently disappear.
+            foreach ((string field, string expected) in new[]
+            {
+                (nameof(ITableEntity.PartitionKey), partitionKey),
+                (nameof(ITableEntity.RowKey), rowKey)
+            })
+            {
+                if (entity.TryGetValue(field, out object? actual))
+                {
+                    if (actual is not string key || key != expected)
+                        throw new InvalidOperationException("Point read returned a different entity.");
+                }
+                else if (fields == null || fields.Count == 0 || fields.Contains(field, StringComparer.Ordinal))
+                {
+                    throw new InvalidOperationException("Point read omitted a requested entity key.");
+                }
             }
         }
 

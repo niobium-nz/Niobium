@@ -145,6 +145,19 @@ class DocumentationTests(unittest.TestCase):
             "provider adapter": [
                 "capabilities"
             ],
+            "reuse first": [
+                "capabilities"
+            ],
+            "missing table point retrieval": [
+                "failures"
+            ],
+            "reuse existing design": ["capabilities"],
+            "replace inherited implementation": ["capabilities"],
+            "framework gap": ["capabilities"],
+            "CloudTableRepository": ["failures"],
+            "RetrieveAsync": ["failures"],
+            "ExistsAsync": ["failures"],
+            "ErrorHandlingMiddleware": ["failures"],
             "NuGet": [
                 "packages"
             ],
