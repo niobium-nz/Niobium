@@ -121,6 +121,10 @@ class DocumentationTests(unittest.TestCase):
             "profile": [
                 "profile"
             ],
+            "Profile GET 404": ["profile"],
+            "Niobium-Profile": ["profile"],
+            "ProfileOutcome.Missing": ["profile"],
+            "ProfileOutcome.Conflict": ["profile"],
             "dead letter": [
                 "dead-letters"
             ],

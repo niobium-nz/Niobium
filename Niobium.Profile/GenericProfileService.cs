@@ -2,7 +2,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text;
 
@@ -49,9 +48,20 @@ namespace Niobium.Profile
 
             try
             {
+                // Only an actual received GET response establishes HTTP absence. Keep the
+                // existing whole-read timeout and configured content limit for successful JSON.
+                using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value);
+                if (httpClient.Timeout != Timeout.InfiniteTimeSpan)
+                    deadline.CancelAfter(httpClient.Timeout);
+                using HttpResponseMessage response = await httpClient.GetAsync($"{ProfileEndpoint}/{tenant}/{user}",
+                    HttpCompletionOption.ResponseHeadersRead, cancellationToken.Value);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    return null;
+                response.EnsureSuccessStatusCode();
                 // Preserve ordinary Web deserialization, but never let its case-insensitive
                 // binding silently choose between duplicate logical durable fields.
-                JsonElement body = await httpClient.GetFromJsonAsync<JsonElement>($"{ProfileEndpoint}/{tenant}/{user}", cancellationToken: cancellationToken.Value);
+                JsonElement body = await ReadOrdinaryJsonAsync(response.Content,
+                    httpClient.MaxResponseContentBufferSize, deadline.Token);
                 if (body.ValueKind == JsonValueKind.Null)
                     return null;
                 if (!HasUniqueProfileFields(body))
@@ -116,6 +126,54 @@ namespace Niobium.Profile
         private const int MaximumProfileBytes = 1024 * 1024;
         private static readonly JsonSerializerOptions authoritativeJson = new(JsonSerializerDefaults.Web);
 
+        // GetFromJsonAsync previously checked the declared content length and the
+        // actual JSON stream after charset transcoding. Keep both limits now that
+        // the received HTTP status must be observed before reading the body.
+        private static async Task<JsonElement> ReadOrdinaryJsonAsync(HttpContent content, long limit,
+            CancellationToken cancellationToken)
+        {
+            if (content.Headers.ContentLength is long length && length > limit)
+                throw new HttpRequestException("The Profile response exceeds the configured size limit.");
+            string? charset = content.Headers.ContentType?.CharSet;
+            Encoding? encoding = charset == null ? null : Encoding.GetEncoding(
+                charset.Length > 2 && charset[0] == '"' && charset[^1] == '"' ? charset[1..^1] : charset);
+            using Stream input = await content.ReadAsStreamAsync(cancellationToken);
+            using Stream? transcoded = encoding != null && encoding.CodePage != Encoding.UTF8.CodePage
+                ? Encoding.CreateTranscodingStream(input, encoding, Encoding.UTF8, leaveOpen: true) : null;
+            using ProfileReadLimitStream bounded = new(transcoded ?? input, limit);
+            return await JsonSerializer.DeserializeAsync<JsonElement>(bounded, JsonSerializerOptions.Web, cancellationToken);
+        }
+
+        // Stream successful JSON without allocating a second full response buffer.
+        // Read at most one byte past the remaining allowance to distinguish exact
+        // limit EOF from over-limit content, even when length is unknown or buffered.
+        private sealed class ProfileReadLimitStream(Stream input, long remaining) : Stream
+        {
+            private int Allowance(int count) => (int)Math.Min(count, remaining + 1);
+            private int Record(int count)
+            {
+                if (count > remaining)
+                    throw new HttpRequestException("The Profile response exceeds the configured size limit.");
+                remaining -= count;
+                return count;
+            }
+            public override bool CanRead => input.CanRead;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+            public override int Read(Span<byte> buffer) => Record(input.Read(buffer[..Allowance(buffer.Length)]));
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+                => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+                => Record(await input.ReadAsync(buffer[..Allowance(buffer.Length)], cancellationToken));
+            public override void Flush() => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         public async Task<ProfileReadResult<T>> ReadAuthoritativeAsync(Guid tenant, Guid user,
             CancellationToken cancellationToken = default)
         {
@@ -133,15 +191,14 @@ namespace Niobium.Profile
                     return new(ProfileOutcome.AccessDenied);
                 using HttpRequestMessage request = Request(HttpMethod.Get, endpoint, tenant, user);
                 using HttpResponseMessage result = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                if (result.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound or HttpStatusCode.Conflict
-                    && !IsFresh(result))
-                    return new(ProfileOutcome.Unavailable);
+                // Received GET status has its own public contract. The freshness and
+                // representation checks remain required for a successful Profile only.
                 if (result.StatusCode == HttpStatusCode.NotFound)
-                {
-                    return new(HasProfileMarker(result, "missing") ? ProfileOutcome.Missing : ProfileOutcome.Unavailable);
-                }
-                if (result.StatusCode == HttpStatusCode.Conflict && HasProfileMarker(result, "ambiguous"))
-                    return new(ProfileOutcome.InvalidResponse);
+                    return new(ProfileOutcome.Missing);
+                if (result.StatusCode == HttpStatusCode.Conflict)
+                    return new(ProfileOutcome.Conflict);
+                if (result.StatusCode == HttpStatusCode.OK && !IsFresh(result))
+                    return new(ProfileOutcome.Unavailable);
                 if (result.StatusCode != HttpStatusCode.OK)
                     return new(ReadFailure(result.StatusCode));
                 byte[]? body = await ReadBoundedJsonAsync(result.Content, deadline.Token);
@@ -303,10 +360,6 @@ namespace Niobium.Profile
 
         private static bool IsFresh(HttpResponseMessage response)
             => response.Headers.CacheControl?.NoStore == true && !(response.Headers.Age is { } age && age > TimeSpan.Zero);
-
-        private static bool HasProfileMarker(HttpResponseMessage response, string value)
-            => response.Headers.TryGetValues("Niobium-Profile", out var markers)
-                && markers.SequenceEqual([value], StringComparer.Ordinal);
 
         // Profile authority fields are a flat, case-insensitive logical namespace, even
         // when their durable spelling is preserved. No last-property-wins interpretation.

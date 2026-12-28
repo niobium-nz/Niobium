@@ -75,7 +75,7 @@
     "id": "profile",
     "title": "Read or conditionally create a Profile",
     "guide": "profile-and-role-provisioning.md",
-    "terms": ["Profile", "IAuthoritativeProfileService", "first registration", "ProfileWorkloadTokenSource", "WorkloadIdentityClientId", "service principal", "authoritative read", "CreateIfAbsentAsync"],
+    "terms": ["Profile", "IAuthoritativeProfileService", "first registration", "ProfileWorkloadTokenSource", "WorkloadIdentityClientId", "service principal", "authoritative read", "CreateIfAbsentAsync", "Profile GET 404", "Niobium-Profile", "ProfileOutcome.Missing", "ProfileOutcome.Conflict"],
     "paths": ["Niobium.Profile/*", "Niobium.Platform.Profile/*", "Niobium.Channel.Profile/*", "Niobium.Platform.Identity/*Profile*", "*Profile*Tests.cs"],
     "tests": ["tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs", "tests/Niobium.Platform.Tests/BrowserProfileOptionIntegrationTests.cs"]
   },
