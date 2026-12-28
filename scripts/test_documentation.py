@@ -133,6 +133,9 @@ class DocumentationTests(unittest.TestCase):
             "Service Bus": [
                 "messaging"
             ],
+            "message lifetime TimeToLive": [
+                "messaging"
+            ],
             "retained history": [
                 "history"
             ],

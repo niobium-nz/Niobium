@@ -115,7 +115,7 @@
     "id": "messaging",
     "title": "Publish a message or route a receipt",
     "guide": "messaging.md",
-    "terms": ["messaging", "queue", "queues", "Service Bus", "ServiceBus", "message ID", "delivery receipt", "publish message", "broker", "settlement", "message routing", "consumer", "outbox", "IMessagePublisher"],
+    "terms": ["messaging", "queue", "queues", "Service Bus", "ServiceBus", "message ID", "delivery receipt", "publish message", "broker", "settlement", "message routing", "consumer", "outbox", "IMessagePublisher", "TimeToLive", "message lifetime", "message expiry", "transport expiry"],
     "paths": ["Niobium.Messaging/*", "Niobium.Messaging.ServiceBus/*", "Niobium.Platform.ServiceBus/*", "*MessagingCapability*", "*ServiceBus*Tests*"],
     "tests": ["tests/Niobium.Platform.Tests/MessagingCapabilityTests.cs", "tests/Niobium.Platform.Tests/ServiceBusClientLifetimeTests.cs"]
   },

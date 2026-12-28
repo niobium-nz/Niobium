@@ -103,6 +103,50 @@ This fragment uses the [single-entry enqueue extension](../Niobium.Messaging/IMe
 
 [Service Bus duplicate detection](https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection) uses the envelope `MessageId` rather than an ID inside the JSON body; partitioning also affects its uniqueness rule. Setting a stable envelope ID does not enable duplicate detection, define its retention window or give the consumer an inbox/idempotency policy. The scheduled-recovery caveat below still applies.
 
+## Optional outgoing envelope lifetime
+
+[Niobium #58](https://github.com/niobium-nz/Niobium/issues/58) adds the
+provider-neutral optional `MessagingEntry<T>.TimeToLive` send instruction.
+A null value leaves the provider default unchanged; zero or negative values
+are rejected. An explicit duration must be supported by the chosen adapter
+or refused before that item is sent. This does not change the command body,
+queue name, stable envelope ID or existing method signatures.
+
+| Transport or operation | Lifetime behavior |
+| --- | --- |
+| Service Bus | Maps explicit relative lifetime to the outgoing SDK envelope. Supports 1 through 4,294,967,295 milliseconds, rounds positive fractional milliseconds downward, and rejects durations outside that range before sender acquisition for that item. The entity's configured TTL can shorten retention. |
+| Development logging broker | No actual delivery or retention guarantee. Explicit lifetime is refused before logging that item rather than claiming support. Omitted lifetime retains the existing development behavior. |
+| Dapr `IMessagePublisher<T>` | This body-only publication interface does not accept an outgoing envelope lifetime. No equivalent guarantee is added by this change. |
+| Receive / peek | Does not copy transport retention into a new outbound lifetime instruction. Republish deliberately if the application contract permits it. |
+
+Service Bus's [expiration documentation](https://learn.microsoft.com/azure/service-bus-messaging/message-expiration)
+defines relative TTL from actual enqueue time; a scheduled message starts
+its lifetime when it becomes enqueued, not when the producer submits the
+schedule. The adapter preserves scheduling and lets the service apply its
+entity policy. The supported AMQP header is millisecond-based; choosing a
+conservative finite envelope range avoids depending on the pinned SDK's
+overflow/absolute-expiry conversion. These are the documented provider
+semantics, not a new live queue qualification.
+
+The existing broker sends entries sequentially, not as an atomic batch.
+A later invalid lifetime, cancellation or send failure does not undo
+earlier accepted sends. The framework does not retry the whole sequence.
+SDK retries retain the same submitted envelope and requested lifetime; a
+new application enqueue may use a newly calculated lifetime but should
+retain its business/operation identity where appropriate.
+
+A caller with an absolute business deadline must calculate remaining
+validity before enqueue and reject expired work. Relative transport
+lifetime does not renew that business deadline, prove delivery, retract
+an already accepted or locked message, stop an in-flight downstream
+operation, or delete durable/provider copies. Scheduled or retried work
+still requires the consumer's independent validity decisions. See
+[Identity #43](https://github.com/niobium-nz/Niobium.Identity/issues/43)
+for the separate adoption and [the lower-priority Notification deadline
+follow-up](https://github.com/niobium-nz/Niobium/issues/58#issuecomment-8143533807).
+No Identity-specific duration, delivery policy or provider retry change is
+introduced here.
+
 ## The two parsing APIs are different
 
 Two similarly named extensions have different contracts:

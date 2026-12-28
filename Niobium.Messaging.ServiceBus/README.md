@@ -36,3 +36,15 @@ trusted previously persisted records; do not use it for new ordinary flows.
 
 See [the full messaging guide](../docs/messaging.md) for scope, routing,
 deduplication, explicit settlement and existing client-cache lifetime limitations.
+
+
+## Outgoing message lifetime
+
+Optional `MessagingEntry<T>.TimeToLive` maps to the outgoing Service Bus
+message; null leaves the SDK header unset. Explicit durations from 1 to
+4,294,967,295 milliseconds are supported, with fractional milliseconds
+rounded downward and out-of-range requests rejected. The actual queue or
+subscription may shorten retention. Scheduled expiry starts at the
+documented enqueue time, not the schedule submission. Stable envelope
+identity, body, type and existing sequential send behavior are retained.
+See [shared lifetime semantics](../docs/messaging.md#optional-outgoing-envelope-lifetime).

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Niobium.Messaging
 {
@@ -29,6 +30,24 @@ namespace Niobium.Messaging
         public string? Type { get; set; }
 
         public DateTimeOffset? Schedule { get; set; }
+
+        /// <summary>
+        /// Optional relative transport lifetime of this outgoing envelope. Null preserves
+        /// the transport default. This is not an absolute business deadline, and receive
+        /// or peek operations do not populate it as a new send instruction.
+        /// Adapters must support or explicitly reject a supplied value.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public TimeSpan? TimeToLive
+        {
+            get => field;
+            set
+            {
+                if (value.HasValue && value.Value <= TimeSpan.Zero)
+                    throw new ArgumentOutOfRangeException(nameof(TimeToLive), "Message lifetime must be positive.");
+                field = value;
+            }
+        }
 
         public string ID { get; set; } = Guid.NewGuid().ToString();
 
