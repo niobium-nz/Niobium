@@ -22,6 +22,8 @@ namespace Niobium.Messaging
         {
             foreach (MessagingEntry<T> message in messages)
             {
+                if (message.TimeToLive.HasValue)
+                    throw new NotSupportedException("The development broker cannot enforce a message lifetime.");
 #pragma warning disable CA1873 // Avoid potentially expensive logging
                 logger.LogInformation($"[DevelopmentMessagingBroker] Enqueued message: {JsonMarshaller.Marshall(message)}");
 #pragma warning restore CA1873 // Avoid potentially expensive logging

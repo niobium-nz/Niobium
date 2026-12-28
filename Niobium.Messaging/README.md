@@ -32,6 +32,15 @@ public class InvoiceIssued : DomainEvent
 ### 3. Integrate with Other Niobium Packages
 Inject `IMessagePublisher<T>` for typed publication and implement `IMessageHandler<T>` for callbacks. Manual receive is an optional capability through `IManualMessagingReceiver<T>`. Explicitly acknowledge each successful delivery. Keep a stable ID across attempts and verify the configured adapter’s semantics. See [messaging and delivery](https://github.com/niobium-nz/Niobium/blob/main/docs/messaging.md).
 
+## Optional outgoing lifetime
+
+Set `MessagingEntry<T>.TimeToLive` only to request a positive relative
+transport lifetime. Omission preserves the provider's default.
+An adapter must map or explicitly refuse an unsupported lifetime.
+It is not an absolute business deadline or a received-message retention
+instruction. See the [shared lifetime contract](../docs/messaging.md#optional-outgoing-envelope-lifetime)
+for compatibility, scheduling and retry limits.
+
 ## Contributing
 
 Use a feature branch and include relevant tests and documentation in your pull request. See the [contributor instructions](https://github.com/niobium-nz/Niobium/blob/main/AGENTS.md) and [review process](https://github.com/niobium-nz/Niobium/blob/main/docs/pr-approval-handoff.md).

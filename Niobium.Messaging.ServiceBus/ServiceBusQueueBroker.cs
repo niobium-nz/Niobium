@@ -80,50 +80,89 @@ namespace Niobium.Messaging.ServiceBus
             return [];
         }
 
-        public async Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)
+        public Task EnqueueAsync(IEnumerable<MessagingEntry<T>> messages, CancellationToken cancellationToken = default)
+            => EnqueueCoreAsync(messages, token => GetSenderAsync(MessagingPermissions.Add, token), authenticator, cancellationToken);
+
+        internal static async Task EnqueueCoreAsync(IEnumerable<MessagingEntry<T>> messages,
+            Func<CancellationToken, Task<ClientLease<ServiceBusSender>>> acquireSender, Lazy<IAuthenticator> authenticator,
+            CancellationToken cancellationToken)
         {
-            await using ClientLease<ServiceBusSender> lease = await GetSenderAsync(MessagingPermissions.Add, cancellationToken);
-            ServiceBusSender q = lease.Link;
-            foreach (MessagingEntry<T> message in messages)
+            cancellationToken.ThrowIfCancellationRequested();
+            ClientLease<ServiceBusSender>? lease = null;
+            try
             {
-                if (string.IsNullOrWhiteSpace(message.ID))
+                foreach (MessagingEntry<T> message in messages)
                 {
-                    message.ID = Guid.NewGuid().ToString();
-                }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // Validate before acquiring the sender or constructing optional metadata.
+                    TimeSpan? lifetime = NormalizeOutboundLifetime(message.TimeToLive);
+                    lease ??= await acquireSender(cancellationToken);
+                    ServiceBusMessage sbmessage = CreateOutboundMessage(message, lifetime);
 
-                ServiceBusMessage sbmessage = new(message.Body)
-                {
-                    MessageId = message.ID,
-                    ContentType = MessageContentType,
-                };
+                    JsonWebToken? accessToken = null;
+                    try
+                    {
+                        accessToken = authenticator.Value.AccessToken;
+                    }
+                    catch
+                    {
+                        // ignore access token in case if authenticator is not available
+                    }
 
-                if (message.Type != null)
-                {
-                    sbmessage.ApplicationProperties.Add(HeaderNames.ContentType, message.Type);
-                }
+                    if (accessToken != null)
+                    {
+                        sbmessage.ApplicationProperties.Add(HeaderNames.Authorization, $"{AuthenticationScheme.BearerLoginScheme} {accessToken.EncodedToken}");
+                    }
 
-                JsonWebToken? accessToken = null;
-                try
-                {
-                    accessToken = authenticator.Value.AccessToken;
+                    await lease.Link.SendMessageAsync(sbmessage, cancellationToken);
                 }
-                catch
-                {
-                    // ignore access token in case if authenticator is not available
-                }
-
-                if (accessToken != null)
-                {
-                    sbmessage.ApplicationProperties.Add(HeaderNames.Authorization, $"{AuthenticationScheme.BearerLoginScheme} {accessToken.EncodedToken}");
-                }
-
-                if (message.Schedule.HasValue)
-                {
-                    sbmessage.ScheduledEnqueueTime = message.Schedule.Value;
-                }
-
-                await q.SendMessageAsync(sbmessage, cancellationToken);
+                // Preserve the existing empty-sequence acquisition behavior.
+                // An invalid first entry throws before this point and never opens a sender.
+                if (lease == null)
+                    lease = await acquireSender(cancellationToken);
             }
+            finally
+            {
+                if (lease != null)
+                    await lease.DisposeAsync();
+            }
+        }
+
+        private static TimeSpan? NormalizeOutboundLifetime(TimeSpan? lifetime)
+        {
+            if (lifetime.HasValue)
+            {
+                // Service Bus's AMQP header has unsigned 32-bit millisecond precision.
+                // Do not let a sub-millisecond request become zero/default, or depend
+                // on the SDK's overflow/absolute-expiry fallback. Round only downward.
+                const long maximumTicks = (long)uint.MaxValue * TimeSpan.TicksPerMillisecond;
+                if (lifetime.Value.Ticks < TimeSpan.TicksPerMillisecond || lifetime.Value.Ticks > maximumTicks)
+                    throw new ArgumentOutOfRangeException(nameof(lifetime), "The explicit Service Bus lifetime is outside the supported millisecond range.");
+                lifetime = TimeSpan.FromTicks(lifetime.Value.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond);
+            }
+
+            return lifetime;
+        }
+
+        private static ServiceBusMessage CreateOutboundMessage(MessagingEntry<T> message, TimeSpan? lifetime)
+        {
+            if (string.IsNullOrWhiteSpace(message.ID))
+                message.ID = Guid.NewGuid().ToString();
+
+            ServiceBusMessage sbmessage = new(message.Body)
+            {
+                MessageId = message.ID,
+                ContentType = MessageContentType,
+            };
+
+            if (message.Type != null)
+                sbmessage.ApplicationProperties.Add(HeaderNames.ContentType, message.Type);
+            if (message.Schedule.HasValue)
+                sbmessage.ScheduledEnqueueTime = message.Schedule.Value;
+            if (lifetime.HasValue)
+                sbmessage.TimeToLive = lifetime.Value;
+
+            return sbmessage;
         }
 
         public async Task<IEnumerable<MessagingEntry<T>>> PeekAsync(int? limit, CancellationToken cancellationToken = default)
