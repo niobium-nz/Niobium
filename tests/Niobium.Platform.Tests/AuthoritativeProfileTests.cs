@@ -27,20 +27,10 @@ public sealed class AuthoritativeProfileTests
     private static readonly Guid subject = Guid.Parse("ce98a0f7-a29d-4ece-91ed-0d4030127481");
 
     [TestMethod]
-    public async Task AuthoritativeReadDistinguishesMissingFromUnavailableAndChecksExactIdentity()
+    public async Task AuthoritativeReadKeepsSuccessfulRepresentationFreshnessAndExactIdentity()
     {
         FixtureHandler handler = new();
         FixtureService service = Create(handler);
-        handler.Response = () => new HttpResponseMessage(HttpStatusCode.NotFound);
-        Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        handler.Response = () =>
-        {
-            HttpResponseMessage response = new(HttpStatusCode.NotFound);
-            response.Headers.Add("Niobium-Profile", "missing");
-            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
-            return response;
-        };
-        Assert.AreEqual(ProfileOutcome.Missing, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
         handler.Response = () => Json(HttpStatusCode.OK, JsonSerializer.Serialize(new FixtureProfile { PartitionKey = tenant, RowKey = subject, Name = "synthetic" }));
         ProfileReadResult<FixtureProfile> found = await service.ReadAuthoritativeAsync(tenant, subject);
         Assert.AreEqual(ProfileOutcome.Found, found.Outcome);
@@ -49,25 +39,141 @@ public sealed class AuthoritativeProfileTests
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
         handler.Response = () => Json(HttpStatusCode.OK, $$$"""{"partitionKey":"{{{tenant}}}","PartitionKey":"{{{tenant}}}","rowKey":"{{{subject}}}"}""");
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        handler.Response = () =>
+        foreach (bool aged in new[] { false, true })
         {
-            HttpResponseMessage cached = new(HttpStatusCode.NotFound);
-            cached.Headers.Add("Niobium-Profile", "missing");
-            cached.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
-            cached.Headers.Age = TimeSpan.FromSeconds(5);
-            return cached;
-        };
-        Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        handler.Response = () =>
-        {
-            HttpResponseMessage unprotected = new(HttpStatusCode.NotFound);
-            unprotected.Headers.Add("Niobium-Profile", "missing");
-            return unprotected;
-        };
-        Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        Assert.AreEqual(7, handler.Requests);
+            handler.Response = () =>
+            {
+                var response = Json(HttpStatusCode.OK, JsonSerializer.Serialize(new FixtureProfile { PartitionKey = tenant, RowKey = subject }));
+                if (aged) response.Headers.Age = TimeSpan.FromSeconds(5);
+                else response.Headers.CacheControl = null;
+                return response;
+            };
+            Assert.AreEqual(ProfileOutcome.Unavailable, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        }
+        Assert.AreEqual(5, handler.Requests);
         Assert.IsTrue(handler.SawNoStore);
         Assert.AreEqual("/profile/" + tenant.ToString("D") + "/" + subject.ToString("D"), handler.LastUri!.AbsolutePath);
+    }
+
+    [TestMethod]
+    public async Task ReceivedHttp404And409AreClassifiedWithoutReadingErrorBodyOrProbing()
+    {
+        FixtureHandler handler = new();
+        FixtureService authoritative = Create(handler);
+        LegacyRequestFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        foreach (var status in new[] { HttpStatusCode.NotFound, HttpStatusCode.Conflict })
+        {
+            foreach (int variant in Enumerable.Range(0, 5))
+            {
+                handler.Response = () =>
+                {
+                    HttpResponseMessage response = new(status);
+                    switch (variant)
+                    {
+                        case 1: response.Headers.Add("Niobium-Profile", status == HttpStatusCode.NotFound ? "missing" : "ambiguous");
+                            response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true }; break;
+                        case 2: response.Content = new StringContent("<html>not a Profile</html>", Encoding.UTF8, "text/html"); break;
+                        case 3: response.Headers.Add("Niobium-Profile", new[] { "ambiguous", "missing" });
+                            response.Headers.Age = TimeSpan.FromSeconds(5); break;
+                        case 4: response.Content = new UnreadableErrorContent(); break;
+                    }
+                    return response;
+                };
+                int requests = handler.Requests;
+                Assert.AreEqual(status == HttpStatusCode.NotFound ? ProfileOutcome.Missing : ProfileOutcome.Conflict,
+                    (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+                Assert.AreEqual(requests + 1, handler.Requests);
+                Assert.IsTrue(handler.SawNoStore);
+                Assert.AreEqual(HttpMethod.Get, handler.LastMethod);
+                if (status == HttpStatusCode.NotFound)
+                    Assert.IsNull(await legacy.RetrieveAsync(tenant, subject, forceRefresh: true));
+                else
+                    await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.RetrieveAsync(tenant, subject, forceRefresh: true));
+                Assert.AreEqual(requests + 2, handler.Requests);
+                Assert.AreEqual(HttpMethod.Get, handler.LastMethod);
+                Assert.IsNull(handler.LastBody);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task ResponseFailuresOrNoResponseNeverBecomeHttp404Absence()
+    {
+        FixtureHandler handler = new();
+        FixtureService authoritative = Create(handler);
+        LegacyRequestFixture legacy = new(handler, OptionsFor("profile.fixture.invalid", "fixture"));
+        foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.ServiceUnavailable })
+        {
+            handler.Response = () => new(status) { Content = new UnreadableErrorContent() };
+            Assert.AreEqual(status == HttpStatusCode.ServiceUnavailable ? ProfileOutcome.Unavailable : ProfileOutcome.AccessDenied,
+                (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+            await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.RetrieveAsync(tenant, subject));
+        }
+        // An exception mentioning a status is not an actually received HTTP response.
+        handler.Response = () => throw new HttpRequestException("synthetic no response", null, HttpStatusCode.NotFound);
+        Assert.AreEqual(ProfileOutcome.Unavailable, (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.RetrieveAsync(tenant, subject));
+        using CancellationTokenSource caller = new();
+        handler.Response = () => { caller.Cancel(); throw new OperationCanceledException(caller.Token); };
+        await Assert.ThrowsAsync<OperationCanceledException>(() => legacy.RetrieveAsync(tenant, subject, cancellationToken: caller.Token));
+    }
+
+    [TestMethod]
+    public async Task OrdinarySuccessfulReadRetainsConfiguredContentLimitAndWholeReadTimeout()
+    {
+        FixtureHandler handler = new();
+        var options = OptionsFor("profile.fixture.invalid", "fixture");
+        LegacyRequestFixture limited = new(handler, options, responseLimit: 32);
+        handler.Response = () => Json(HttpStatusCode.OK, JsonSerializer.Serialize(new FixtureProfile { PartitionKey = tenant, RowKey = subject, Name = "fixture" }));
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => limited.RetrieveAsync(tenant, subject));
+        var legacy = new LegacyRequestFixture(handler, options, timeout: TimeSpan.FromMilliseconds(200));
+        handler.Response = () => new(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody()) };
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => legacy.RetrieveAsync(tenant, subject));
+        Assert.AreEqual(2, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task OrdinarySuccessfulReadRefusesPrebufferedOrUnknownLengthBodyBeyondLimit()
+    {
+        FixtureHandler handler = new();
+        var options = OptionsFor("profile.fixture.invalid", "fixture");
+        byte[] json = Encoding.UTF8.GetBytes("{\"Name\":\"" + new string('x', 40) + "\"}");
+        var limited = new LegacyRequestFixture(handler, options, responseLimit: json.Length - 1);
+        var prebuffered = new ByteArrayContent(json);
+        prebuffered.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        await prebuffered.LoadIntoBufferAsync();
+        handler.Response = () => new(HttpStatusCode.OK) { Content = prebuffered };
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => limited.RetrieveAsync(tenant, subject));
+        handler.Response = () => new(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedBody(json)) };
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => limited.RetrieveAsync(tenant, subject));
+        var exact = new LegacyRequestFixture(handler, options, responseLimit: json.Length);
+        Assert.AreEqual(new string('x', 40), (await exact.RetrieveAsync(tenant, subject))!.Name);
+    }
+
+    [TestMethod]
+    public async Task OrdinarySuccessfulReadKeepsDeclaredAndPostTranscodeByteLimits()
+    {
+        FixtureHandler handler = new();
+        var options = OptionsFor("profile.fixture.invalid", "fixture");
+        string name = new('é', 20);
+        string json = "{\"Name\":\"" + name + "\"}";
+        byte[] latin1 = Encoding.Latin1.GetBytes(json);
+        int decodedLength = Encoding.UTF8.GetByteCount(json);
+        Assert.IsTrue(latin1.Length < decodedLength);
+        handler.Response = () =>
+        {
+            HttpContent content = new StreamContent(new ChunkedBody(latin1));
+            content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=\"iso-8859-1\"");
+            return new(HttpStatusCode.OK) { Content = content };
+        };
+        var limited = new LegacyRequestFixture(handler, options, responseLimit: latin1.Length);
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => limited.RetrieveAsync(tenant, subject));
+        var exact = new LegacyRequestFixture(handler, options, responseLimit: decodedLength);
+        Assert.AreEqual(name, (await exact.RetrieveAsync(tenant, subject))!.Name);
+        // The declared raw content check remains even where transcoding would reduce bytes.
+        handler.Response = () => new(HttpStatusCode.OK) { Content = new StringContent("{\"Name\":\"fixture\"}", Encoding.Unicode, "application/json") };
+        await Assert.ThrowsExactlyAsync<Niobium.ApplicationException>(() => new LegacyRequestFixture(handler, options,
+            responseLimit: Encoding.UTF8.GetByteCount("{\"Name\":\"fixture\"}")).RetrieveAsync(tenant, subject));
     }
 
     [TestMethod]
@@ -195,30 +301,6 @@ public sealed class AuthoritativeProfileTests
         handler.Response = () => Json(HttpStatusCode.OK, "null");
         Assert.IsNull(await legacy.RetrieveAsync(tenant, subject));
         Assert.AreEqual(ProfileOutcome.InvalidResponse, (await authoritative.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-    }
-
-    [TestMethod]
-    public async Task OnlyFreshExactlyMarkedAuthorityConflictMeansInvalidExistingProfile()
-    {
-        FixtureHandler handler = new();
-        FixtureService service = Create(handler);
-        foreach ((bool fresh, string[] markers, ProfileOutcome outcome) in new[]
-        {
-            (true, new[] { "ambiguous" }, ProfileOutcome.InvalidResponse),
-            (false, new[] { "ambiguous" }, ProfileOutcome.Unavailable),
-            (true, new[] { "ambiguous", "missing" }, ProfileOutcome.Unavailable),
-            (true, Array.Empty<string>(), ProfileOutcome.Unavailable),
-        })
-        {
-            handler.Response = () =>
-            {
-                HttpResponseMessage response = new(HttpStatusCode.Conflict);
-                if (fresh) response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
-                if (markers.Length > 0) response.Headers.Add("Niobium-Profile", markers);
-                return response;
-            };
-            Assert.AreEqual(outcome, (await service.ReadAuthoritativeAsync(tenant, subject)).Outcome);
-        }
     }
 
     [TestMethod]
@@ -538,8 +620,8 @@ public sealed class AuthoritativeProfileTests
         }
     }
 
-    private sealed class LegacyRequestFixture(FixtureHandler handler, ProfileOptions options)
-        : GenericProfileService<FixtureProfile>(new FixtureFactory(handler), Microsoft.Extensions.Options.Options.Create(options),
+    private sealed class LegacyRequestFixture(FixtureHandler handler, ProfileOptions options, TimeSpan? timeout = null, long? responseLimit = null)
+        : GenericProfileService<FixtureProfile>(new FixtureFactory(handler, timeout, responseLimit), Microsoft.Extensions.Options.Options.Create(options),
             NullLogger<GenericProfileService<FixtureProfile>>.Instance)
     {
         protected override Task<HttpClient?> ConfigureHttpClientAsync(HttpClient httpClient, CancellationToken cancellationToken)
@@ -582,9 +664,15 @@ public sealed class AuthoritativeProfileTests
         }
     }
 
-    private sealed class FixtureFactory(FixtureHandler handler) : IHttpClientFactory
+    private sealed class FixtureFactory(FixtureHandler handler, TimeSpan? timeout = null, long? responseLimit = null) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false) { BaseAddress = new Uri("https://profile.fixture.invalid") };
+        public HttpClient CreateClient(string name)
+        {
+            HttpClient client = new(handler, disposeHandler: false) { BaseAddress = new Uri("https://profile.fixture.invalid") };
+            if (timeout.HasValue) client.Timeout = timeout.Value;
+            if (responseLimit.HasValue) client.MaxResponseContentBufferSize = responseLimit.Value;
+            return client;
+        }
     }
 
     private sealed class LegacyFixture(ProfileOptions options)
@@ -628,6 +716,40 @@ public sealed class AuthoritativeProfileTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
+    private sealed class ChunkedBody(byte[] bytes) : Stream
+    {
+        private int offset;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int start, int count) => Read(buffer.AsSpan(start, count));
+        public override int Read(Span<byte> buffer)
+        {
+            int count = Math.Min(Math.Min(buffer.Length, 7), bytes.Length - offset);
+            bytes.AsSpan(offset, count).CopyTo(buffer);
+            offset += count;
+            return count;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class UnreadableErrorContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => throw new InvalidOperationException("The received error body must not be read.");
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+
     private sealed class FixtureHandler : HttpMessageHandler
     {
         public Func<HttpResponseMessage> Response { get; set; } = () => new(HttpStatusCode.ServiceUnavailable);
@@ -635,12 +757,14 @@ public sealed class AuthoritativeProfileTests
         public bool SawConditional { get; private set; }
         public bool SawNoStore { get; private set; }
         public Uri? LastUri { get; private set; }
+        public HttpMethod? LastMethod { get; private set; }
         public string? LastBody { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
             LastUri = request.RequestUri;
+            LastMethod = request.Method;
             SawNoStore = request.Headers.CacheControl?.NoStore == true && request.Headers.CacheControl?.NoCache == true;
             SawConditional = request.Headers.IfNoneMatch.Any(item => item == EntityTagHeaderValue.Any);
             Assert.AreEqual("synthetic-token", request.Headers.Authorization?.Parameter);

@@ -41,11 +41,16 @@ conditional first creation. The dedicated container-owned transport disables red
 credentials and application retry handlers for this capability; generic/client-
 factory overrides cannot select its transport. Normal `IProfileService<T>` read/merge
 remains available. A read returns Found with an exact application/subject-bound
-profile, Missing only on the Profile authority's explicitly marked absence,
-or a distinct access/rejected/invalid-response/unavailable outcome. Both read and create use no-cache/no-store requests; a positively aged
-response or a missing response no-store policy cannot establish authoritative
-presence/absence. The deployed Identity Profile endpoint already emits this
-policy and the explicit missing marker. A finite deadline
+profile, Missing for any received Profile GET HTTP 404, Conflict for HTTP 409,
+or a distinct access/rejected/invalid-response/unavailable outcome. The owner-approved
+[Identity #42 contract](https://github.com/niobium-nz/Niobium.Identity/issues/42#issuecomment-8143522130)
+assumes the configured service and route are healthy: plain, previously marked,
+and route-generated 404 have the same absence meaning, with no body, marker,
+cache-header requirement or extra probe. A request that receives no HTTP response
+is a dependency failure, not a 404. Both read and create retain no-cache/no-store
+requests. Successful representations still require no-store and no positive Age;
+404 and 409 are classified by status rather than freshness or response content.
+A finite deadline
 (ProfileOptions.AuthoritativeTimeout, at most thirty seconds) covers
 credential acquisition, request headers and bounded response reads. Creation sends the authority-defined
 registration payload with If-None-Match: * and recognizes only the explicit Created receipt or observed precondition
@@ -58,19 +63,26 @@ product schema compatibility decision, not arbitrary serializer or transport con
 Legacy custom implementations that do not implement this overload reject a non-default choice
 without substituting camelCase. The shared client validates that top-level logical
 field names are unique (ordinal-ignore-case), including unknown fields and route
-metadata. An ambiguous response is invalid, even if values are identical. An authority's
-fresh, explicitly marked `409 Niobium-Profile: ambiguous` also maps to InvalidResponse;
-it is never a missing profile. Ordinary convenience retrieval rejects ambiguous JSON,
-and Merge validates unique logical fields in its existing serialized payload before
-sending. Merge surfaces explicit HTTP error-class status instead of treating it as
+metadata. Ambiguous successful JSON remains invalid, even if values are identical.
+An HTTP 409 is Conflict, never a missing Profile, irrespective of legacy markers.
+Ordinary nullable `RetrieveAsync` returns null for an actually received GET 404;
+other HTTP errors or lost responses retain their existing failure behavior. Its
+successful Web deserialization keeps the configured content limit for declared
+content length and the actual decoded UTF-8 stream, including buffered and
+unknown-length responses, alongside whole-read timeout and duplicate-field
+validation. The existing nullable API is not proof
+of authoritative absence for a business decision. Merge validates unique logical
+fields in its existing serialized payload before sending. Merge surfaces explicit HTTP error-class status instead of treating it as
 success; unexpected non-error-class responses become a sanitized BadGateway.
 The durable Profile authority owns preservation of existing row spelling and ETag
 concurrency. No method silently migrates historical fields or endorses retry of an uncertain write. A conflict is not proof of which caller created the profile; read back
 exact identity and registration details. An uncertain mutation, including a lost response
 or post-submission cancellation, must be reconciled using the authoritative read,
 never an unconditional overwrite. Validate and authorize the product-specific
-registration in the owning domain; this capability does not enroll users or
-assign entitlements.
+registration in the owning domain; a received 404 alone grants no access and
+does not automatically initiate a write. This capability does not enroll users
+or assign entitlements. The client package upgrade must precede removal of legacy
+server markers, with downstream client compatibility verified separately.
 
 The base registration creates the dedicated transport only on resolution.
 Choose the Channel or Platform adapter to register typed services. In Blazor WebAssembly the explicit authoritative capability uses a
