@@ -115,14 +115,24 @@ namespace Niobium.Channel.Identity
             if (response.StatusCode == HttpStatusCode.OK
                 && response.Headers.TryGetValues(HeaderNames.Authorization, out IEnumerable<string>? values))
             {
-                string[] headers = values.Take(2).ToArray();
-                if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
-                    && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
-                    && bearer.Parameter is { Length: > 0 and <= 8192 } assertion
-                    && assertion.All(c => Char.IsAscii(c) && !Char.IsWhiteSpace(c) && !Char.IsControl(c)))
+                if (ReadSingleBearerCandidate(values) is { } assertion)
                     result.Token = assertion;
             }
             return result;
+        }
+
+        // Preserve the existing scalar client's exact header grammar. The held
+        // typed client uses this only as structural evidence; it never exposes
+        // the candidate or interprets it as a validated assertion.
+        internal static string? ReadSingleBearerCandidate(IEnumerable<string> values)
+        {
+            string[] headers = values.Take(2).ToArray();
+            if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
+                && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
+                && bearer.Parameter is { Length: > 0 and <= 8192 } assertion
+                && assertion.All(c => Char.IsAscii(c) && !Char.IsWhiteSpace(c) && !Char.IsControl(c)))
+                return assertion;
+            return null;
         }
 
         internal static async Task<string?> ReadFailureCodeAsync(HttpResponseMessage response, CancellationToken token)
