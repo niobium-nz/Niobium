@@ -49,6 +49,18 @@ credential-safe `HttpClient` and an immutable
 access-token or resource-token endpoints. Resolve the origin from trusted
 registration, with no redirect, credential logging or unsafe POST retry.
 
+### Future app-scoped wire migration
+
+The [held typed wire preparation](../docs/rfc8693-exchange.md#held-app-scoped-typed-wire-preparation)
+records the owner-approved future #45 wire shape and invented structural
+fixtures. The current registered legacy clients above remain unchanged.
+The held additive `IAppLoginClient` and response CLR contract have no implementation
+or registration. The internal encoder consumes the immutable `Niobium.Identity`
+request contract; none of this source authenticates or sends requests, establishes
+an assertion, or denotes a published package or deployed service contract.
+Adopt only with the owning server and coordinated consumers after their exact
+release and acceptance gates.
+
 ### Shared authenticated Platform API transport
 
 The named Platform API HttpClient uses the standard resilience pipeline but

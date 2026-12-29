@@ -23,4 +23,8 @@
     <ProjectReference Include="../../Niobium.SNS.Facebook/Niobium.SNS.Facebook.csproj" />
     <ProjectReference Include="../../Niobium.WhatsApp.Waha/Niobium.WhatsApp.Waha.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Compile the exact internal wire source against the public additive contracts without adding friend access. -->
+    <Compile Include="../../Niobium.Channel.Identity/AppLoginWireContract.cs" Link="AppLoginWireContract.cs" />
+  </ItemGroup>
 </Project>

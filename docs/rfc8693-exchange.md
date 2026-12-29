@@ -225,6 +225,119 @@ it shares secure transport and bounded assertion parsing with verified email. Th
 RequestIDTokenAsync supports its existing legacy protocol and is not a substitute for PIN POST.
 
 
+### Held app-scoped typed wire preparation
+
+The owning service's [approved #45 typed request and response contract](https://github.com/niobium-nz/Niobium.Identity/issues/45#issuecomment-8143623386)
+defines the future coordinated app-scoped login wire, with lifecycle ownership
+in [#47](https://github.com/niobium-nz/Niobium.Identity/issues/47) and
+[#48](https://github.com/niobium-nz/Niobium.Identity/issues/48). It is not the
+currently released client path above. At framework `37df11aa`, the existing
+`IAuthenticator.LoginAsync` and `LoginResult` still expose scalar input and
+legacy challenge results. Existing shared channel/UI clients, consumer-owned
+Invoicing and Portal transactions and previously deployed fixtures must retain
+their current contract until the coherent service and consumer migration is
+reviewed and verified. Do not switch these callers on the basis of a held
+serializer, structure test, or newly compiled source alone.
+
+The exact downstream declared baselines remain different: Invoicing
+[main `d5e3f987`](https://github.com/niobium-nz/Niobium.Invoicing/tree/d5e3f987ef7a0ab2ab1da6bf6ee4d07f79d1c411)
+Server declares Channel.Identity 5.0.164 and Platform.Identity 5.0.169,
+while Core declares Identity 5.0.178. Portal
+[main `a174ad28`](https://github.com/niobium-nz/Niobium.Invoicing.Portal/tree/a174ad289ee95740b5660302c24d0d8ae3579218)
+declares Channel.Identity 5.0.174 and Identity 5.0.164 in separate projects.
+These are source declarations, not proof of the complete deployed resolved
+package graph. Current browser and OAuth transaction checks belong to their
+owning consumers and are not replaced by the request array. On those exact
+baselines, Invoicing's `InvoiceMcpIdentityLogin`, `InvoiceMcpOAuthBrowser`
+and `InvoiceOperationsPage` and its `InvoiceMcpOAuthCompositionTests`,
+`OAuthTransactionStorageTests`, `InvoiceOperationsPageTests`,
+`InvoiceIdentityExchangeTests` and `BillerRegistrationTests` are retained
+consumer acceptance surfaces; Portal retains `Pages/Login.razor` and
+`tests/browser/verify_test_portal.py`. Neither consumer has been changed.
+Preserve the application-selected, browser transaction and business ownership
+boundaries independently of any provider prompt or assertion candidate. A
+future signed additive framework release, owning service compatibility,
+resolved consumer dependency inspection, coordinated consumer upgrade and
+actual integration are necessary before retiring older readers or routes.
+
+The held additive public CLR contracts are
+[`AppLoginEntry`](../Niobium.Identity/AppLoginEntry.cs) and
+[`AppLoginRequest`](../Niobium.Identity/AppLoginRequest.cs) in `Niobium.Identity`.
+Explicit method factories and a single complete-set validation in `Create`
+accept only the four owner-approved interactive request shapes: email delivery
+with the credential omitted, email verification with its six-digit string,
+username/password, or username/password with one additional authenticator
+entry in either order. The request owns a read-only snapshot and derives its
+structural shape once; the shape is not caller-supplied or serialized.
+The new shared `AppLoginRequest.TryParse(JsonElement, out ...)` accepts a
+caller's already parsed and bounded JSON body. It uses the same per-kind
+factories and complete-set rule as `Create`, refuses unknown or duplicate
+decoded fields, explicit null/blank/numeric values, malformed strings and
+unsupported combinations, and returns no candidate on refusal. It retains
+no `JsonDocument` reference. The caller owns byte/depth limits, route and mode
+admission, and every proof, identity, authority, policy and effect decision.
+This consolidates the exact previously delivered, nonregistered owning
+Identity structural validator at main `8a298722`; a separate held owning
+bridge consumes the typed immutable input before any dependency call rather
+than re-reading the parsed body after an await. Its active routes and handlers
+remain unchanged. The
+internal [app-scoped wire encoder](../Niobium.Channel.Identity/AppLoginWireContract.cs)
+consumes that validated request rather than reimplementing set validation. It
+emits the canonical case-sensitive field and kind names, preserves exact
+nonblank strings and leading-zero ASCII strings, and rejects malformed UTF-16
+rather than replacing it. No app, User, policy, public continuation, stored
+credential or legacy packed value is inferred. An invalid complete set produces
+no wire body. Do not directly serialize or log these CLR inputs.
+
+The separate additive [`IAppLoginClient`](../Niobium.Channel.Identity/IAppLoginClient.cs)
+contract takes the immutable typed request and cancellation, and returns
+[`AppLoginResponse`](../Niobium.Channel.Identity/AppLoginResponse.cs). There
+is no current implementation or registration, sender or route builder. A
+future implementation must use the already selected registered app and origin
+from the existing configuration boundary, not from the request. The existing
+`IAuthenticator`, `LoginResult`, `IVerifiedIdentityAuthenticator`, generic
+assertion/challenge clients, transport, commands and UI remain unchanged.
+The additive source is not an available deployed or published client.
+
+The pure response classifier accepts only the matching exact bounded method
+prompt for a delivery request or username-only request, and keeps denial,
+malformed, rejected, throttled and unavailable outcomes separate. An unknown or
+uninitialized request shape always refuses. A 200 with merely structural
+assertion-header evidence is an **interactive assertion candidate**, not
+authentication or a validated assertion. The 200 body is ignored by this
+classifier, not interpreted as a prompt or validated as a response. The future
+transport owns bounded body handling and reconciliation of contradictory
+response evidence before any accepted outcome. A bodyless
+204 with no new assertion is an existing-bearer-validation candidate, not
+renewal. Unexpected or contradictory status/header combinations cannot yield
+success or a prompt. The supplied prompt bytes must come from the future transport's bounded
+response/media-type handling. The classifier does not read an actual header value,
+validate an assertion, store a credential, log a body, exchange a token or
+grant access. Existing application-selected authority, deadline, cancellation,
+redirect, cache and retry protections remain outside this source-only fixture.
+
+The response contract separates outcome, HTTP status and the fixed requested
+method; it has no generic success flag equating delivery or bearer validation
+with sign-in. The structural source cannot supply an assertion response. It
+only reserves the existing `AccessTokenResponse` type for a future qualified
+interactive result; no actual assertion, session, exchange or renewal is
+implemented. Bodyless bearer validation is separate from `AppLoginRequest`.
+
+The [fictional wire tests](../tests/Niobium.Platform.Tests/AppLoginWireContractTests.cs)
+compile the same internal source against the additive public types without new
+friend access. They check immutable snapshot ownership, canonical emission,
+exact strings/omission, both pair orders, unsupported shapes and response
+classification, and verify the unchanged legacy public interface signatures.
+Parser and encoder round trips, discarded document lifetime and complete
+malformed-input refusal are tested alongside the existing cases. The owning
+service must still own bounded HTTP parsing, policy and the actual HTTP surface.
+The held owning bridge is not buildable with the currently published package
+alone: compile-only local shared source evidence is not a signed updated
+package or native owning acceptance. No old credential API, route, DTO, login
+behavior or deployment changes here. Actual signed package release, full
+native verification, resolved consumer upgrade with the owning service and
+legacy-reader retirement remain separate acceptance gates.
+
 ### Bounded credential responses
 
 Headers-only credential transport uses a single request-wide deadline started

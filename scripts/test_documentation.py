@@ -112,6 +112,13 @@ class DocumentationTests(unittest.TestCase):
             "verified email": [
                 "login"
             ],
+            "app-scoped typed login": ["login"],
+            "AppLoginWireContract": ["login"],
+            "AppLoginWireResponse": ["login"],
+            "AppLoginRequest": ["login"],
+            "AppLoginEntry": ["login"],
+            "IAppLoginClient": ["login"],
+            "AppLoginResponse": ["login"],
             "RFC 8693": [
                 "exchange"
             ],
