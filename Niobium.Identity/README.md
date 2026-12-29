@@ -28,6 +28,19 @@ var isValid = IdentityHelper.TryParseAppAndUserName(identity, out var app, out v
 
 This helper formats an identity string. It performs no authentication. Use `TokenExchangeProtocol` for the shared application exchange and the Channel typed challenge client for standalone Identity verified email. The six-digit TOTP helper belongs to the legacy protocol.
 
+### Held additive app-scoped request contracts
+
+`AppLoginEntry` and `AppLoginRequest` are the held immutable source contracts
+for the owning service's future typed login migration. Their factories validate
+structure only and never authenticate or select an app, policy, or user.
+`AppLoginRequest.TryParse` builds the same immutable structure from an already
+parsed, caller-bounded JSON element and returns no candidate for malformed
+or unsupported input. The caller owns body limits, authority and effects. Use the
+canonical channel encoder; never log the inputs. Existing scalar `IAuthenticator`
+and other published client contracts remain unchanged. See the
+[coordinated migration and acceptance limits](../docs/rfc8693-exchange.md#held-app-scoped-typed-wire-preparation).
+This is not a published package or activated service path.
+
 ### 3. Integrate with Other Niobium Packages
 Niobium.Identity is automatically referenced by Niobium.Channel.Identity and other Niobium.* packages. Just add the relevant Niobium.* packages to your project and use the shared contracts and helpers.
 
