@@ -255,10 +255,11 @@ and `InvoiceOperationsPage` and its `InvoiceMcpOAuthCompositionTests`,
 consumer acceptance surfaces; Portal retains `Pages/Login.razor` and
 `tests/browser/verify_test_portal.py`. Neither consumer has been changed.
 Preserve the application-selected, browser transaction and business ownership
-boundaries independently of any provider prompt or assertion candidate. A
-future signed additive framework release, owning service compatibility,
-resolved consumer dependency inspection, coordinated consumer upgrade and
-actual integration are necessary before retiring older readers or routes.
+boundaries independently of any provider prompt or assertion candidate. The signed additive framework 5.0.188 release is available from
+[Framework #65](https://github.com/niobium-nz/Niobium/pull/65). Owning service
+compatibility, a qualified concrete assertion boundary, resolved consumer
+dependency inspection, coordinated consumer upgrade and actual integration
+remain necessary before retiring older readers or routes.
 
 The held additive public CLR contracts are
 [`AppLoginEntry`](../Niobium.Identity/AppLoginEntry.cs) and
@@ -291,13 +292,16 @@ no wire body. Do not directly serialize or log these CLR inputs.
 
 The separate additive [`IAppLoginClient`](../Niobium.Channel.Identity/IAppLoginClient.cs)
 contract takes the immutable typed request and cancellation, and returns
-[`AppLoginResponse`](../Niobium.Channel.Identity/AppLoginResponse.cs). There
-is no current implementation or registration, sender or route builder. A
-future implementation must use the already selected registered app and origin
-from the existing configuration boundary, not from the request. The existing
+[`AppLoginResponse`](../Niobium.Channel.Identity/AppLoginResponse.cs). The held internal [structural client](../Niobium.Channel.Identity/AppLoginClient.cs)
+implements that interface with the already selected configured application and
+origin, never the request. It requires the exact canonical configured URI
+and refuses explicit Host or existing credential headers; ordinary HTTP
+Host derives from that fixed URI. It uses the existing credential-safe
+supplied HttpClient and request-wide deadline. It is not registered, does not replace
+an active route, and does not expose an assertion value. The existing
 `IAuthenticator`, `LoginResult`, `IVerifiedIdentityAuthenticator`, generic
-assertion/challenge clients, transport, commands and UI remain unchanged.
-The additive source is not an available deployed or published client.
+assertion/challenge clients, commands, UI and registered client selection
+remain unchanged. The structural client is not a completed sign-in client.
 
 The pure response classifier accepts only the matching exact bounded method
 prompt for a delivery request or username-only request, and keeps denial,
@@ -305,16 +309,32 @@ malformed, rejected, throttled and unavailable outcomes separate. An unknown or
 uninitialized request shape always refuses. A 200 with merely structural
 assertion-header evidence is an **interactive assertion candidate**, not
 authentication or a validated assertion. The 200 body is ignored by this
-classifier, not interpreted as a prompt or validated as a response. The future
-transport owns bounded body handling and reconciliation of contradictory
-response evidence before any accepted outcome. A bodyless
-204 with no new assertion is an existing-bearer-validation candidate, not
-renewal. Unexpected or contradictory status/header combinations cannot yield
-success or a prompt. The supplied prompt bytes must come from the future transport's bounded
-response/media-type handling. The classifier does not read an actual header value,
-validate an assertion, store a credential, log a body, exchange a token or
-grant access. Existing application-selected authority, deadline, cancellation,
-redirect, cache and retry protections remain outside this source-only fixture.
+classifier, not interpreted as a prompt or validated as a response. The held structural client reads only a relevant matching JSON prompt with
+the existing 1024-byte maximum retained buffer. It requires one exact JSON
+media type, absent or a supported single UTF-8 charset, no still-declared
+content encoding and unambiguous declared length if supplied. The known
+metadata and completed prompt length must agree after buffering. Completed
+prompt evidence also refuses contradictory credential fields in response,
+content or observed trailers. It ignores irrelevant bodies; for 200 this is
+header-only structural evidence, not full body/trailer or assertion
+qualification. At the injected callback/transport boundary, positively
+observed caller cancellation wins, then an owned request-wide deadline when
+started, even if another ordinary handler/body failure coincides. Otherwise
+ordinary injected failures and unrelated cancellation are fixed sanitized
+uncertainty, never a confirmed rejection or prompt; no underlying diagnostic
+or exception is exposed. Fatal process/runtime failures and deliberate local
+request guards are not converted into transport outcomes. It never returns a
+raw bearer value. The existing scalar header grammar is
+reused without changing that scalar value-returning path; the structural
+client additionally refuses a composite or malformed single bearer shape.
+A bodyless 204 with no new assertion is an existing-bearer-validation
+candidate in the pure classifier, not renewal; the interactive client does
+not perform bodyless validation. Unexpected or contradictory status/header
+combinations cannot yield success or a prompt. No assertion verification,
+credential storage, logging, session or token exchange is implemented by this
+source. The future supported registration must establish the existing
+nonredirecting, no-unsafe-retry, credential-safe pipeline in each client context;
+a non-forwarding fixture does not prove a real transport or browser registration.
 
 The response contract separates outcome, HTTP status and the fixed requested
 method; it has no generic success flag equating delivery or bearer validation
@@ -331,12 +351,17 @@ classification, and verify the unchanged legacy public interface signatures.
 Parser and encoder round trips, discarded document lifetime and complete
 malformed-input refusal are tested alongside the existing cases. The owning
 service must still own bounded HTTP parsing, policy and the actual HTTP surface.
-The held owning bridge is not buildable with the currently published package
-alone: compile-only local shared source evidence is not a signed updated
-package or native owning acceptance. No old credential API, route, DTO, login
-behavior or deployment changes here. Actual signed package release, full
-native verification, resolved consumer upgrade with the owning service and
-legacy-reader retirement remain separate acceptance gates.
+The signed 5.0.188 shared request API now permits separate owning bridge
+compilation; this is not native owning or consumer acceptance. The
+[non-forwarding typed-client fixtures](../tests/Niobium.Platform.Tests/AppLoginTypedClientTests.cs)
+cover the actual internal client against invented JSON shapes, fixed configured
+context, exact prompt and header outcomes, bound/deadline/cancellation, and
+unchanged legacy scalar header and request behavior. No old credential API,
+active registration, route, login behavior or deployment changes here. The
+new internal structural client remains held source, not a published qualified
+assertion transport. Full native verification, resolved consumer upgrade with
+the owning service and legacy-reader retirement remain separate acceptance
+gates.
 
 ### Bounded credential responses
 

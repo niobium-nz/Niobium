@@ -88,7 +88,7 @@ internal enum AppLoginAssertionHeaderEvidence
 internal static class AppLoginWireResponse
 {
     // Same small response bound as the existing verified-email receipt.
-    private const int PromptLimitBytes = 1024;
+    internal const int PromptLimitBytes = 1024;
 
     internal static AppLoginOutcome Classify(AppLoginWireShape request, HttpStatusCode status,
         AppLoginAssertionHeaderEvidence header, ReadOnlyMemory<byte> body)
