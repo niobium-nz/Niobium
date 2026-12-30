@@ -351,8 +351,15 @@ The [app command](../Niobium.Channel.Identity.Blazor/AppEmailLoginCommand.cs)
 reuses the email and TOTP view models, sends the mailbox for delivery, then
 resubmits it with the six ASCII digits, including leading zeroes. No challenge
 identifier or pending login is stored. Changing the address clears the code
-and the remember choice. Leaving the page cancels pending work. A refused
+and the remember choice. Each form tracks its own pending request. A refused
 or interrupted operation never selects a legacy route or automatically resends.
+
+Leaving the page cancels pending work. `DefaultAuthenticator` serializes
+verified completions on the same instance. If cancellation interrupts session
+setup, cleanup clears partial grants before another verified login can save a
+session. The final authentication notification is the commit point. A page
+closed by that notification keeps its successful session. A client cancellation
+cannot recall an email or undo a credential the server already accepted.
 
 Only a verified interactive assertion reaches `CompleteLoginAsync`.
 Remember me starts unchecked. Selecting it permits the ordinary browser

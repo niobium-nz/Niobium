@@ -15,6 +15,7 @@ namespace Niobium.Channel.Identity
     {
         private static readonly Dictionary<string, StorageSignature> emptyResourceToken = [];
         private readonly SemaphoreSlim initializationLock = new(1, 1);
+        private readonly SemaphoreSlim verifiedLoginLock = new(1, 1);
         private bool disposed;
         private bool isInitialized;
         private bool rememberSession;
@@ -135,29 +136,43 @@ namespace Niobium.Channel.Identity
         public async Task<LoginResult> CompleteLoginAsync(string identityAssertion, bool remember, CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(identityAssertion);
+            cancellationToken.ThrowIfCancellationRequested();
             await InitializeAsync();
+
+            // Finish any canceled storage writes and their cleanup before a replacement login
+            // can adopt a new session on the same authenticator.
+            await verifiedLoginLock.WaitAsync(cancellationToken);
             try
             {
                 AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(identityAssertion, cancellationToken);
-                if (result.Token == null)
-                {
-                    await LogoutAsync(cancellationToken);
-                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
-                }
+                cancellationToken.ThrowIfCancellationRequested();
 
                 // Always clear prior resource-token state before adopting a different login.
-                await LogoutAsync(cancellationToken);
+                await LogoutAsync(CancellationToken.None);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Token == null)
+                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
+
                 rememberSession = remember;
                 await InitializeIDTokenAsync(identityAssertion, remember);
+                cancellationToken.ThrowIfCancellationRequested();
                 await InitializeAccessTokenAsync(result.Token, remember);
+                cancellationToken.ThrowIfCancellationRequested();
                 bool success = await GetAuthenticateStatus(cancellationToken);
-                await OnAuthenticationUpdated(success, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // Publishing success may itself dispose the form. The session is committed here.
+                await OnAuthenticationUpdated(success, CancellationToken.None);
                 return new LoginResult { IsSuccess = success, StatusCode = success ? HttpStatusCode.OK : null };
             }
             catch (Exception)
             {
-                await LogoutAsync(cancellationToken);
+                await LogoutAsync(CancellationToken.None);
                 throw;
+            }
+            finally
+            {
+                verifiedLoginLock.Release();
             }
         }
 
@@ -401,6 +416,7 @@ namespace Niobium.Channel.Identity
             if (disposing)
             {
                 initializationLock.Dispose();
+                verifiedLoginLock.Dispose();
             }
             return ValueTask.CompletedTask;
         }

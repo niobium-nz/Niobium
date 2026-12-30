@@ -145,6 +145,121 @@ public sealed class AppEmailLoginTests
         Assert.AreEqual("legacy", host.Trace);
     }
 
+    [TestMethod]
+    public async Task Recreated_login_is_enabled_after_disposal_completes()
+    {
+        await using var host = await Host.CreateAsync();
+        host.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var page = new Page(host.Services);
+        await page.StartAsync();
+        await page.RequestAsync();
+        var pending = page.VerifyAsync();
+        await host.Pause.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CloseAsync();
+        await using var replacement = new Page(host.Services);
+        await replacement.StartAsync();
+        host.Release.SetResult();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsFalse(host.Services.GetRequiredService<ILoadingStateService>().IsBusy(BusyGroups.Login));
+        Assert.IsFalse(replacement.Disabled("email"));
+        Assert.IsFalse(replacement.Disabled("login-next"));
+        Assert.IsFalse(replacement.Has("loading"));
+        await replacement.RequestAsync();
+        Assert.AreEqual("delivery,verify,delivery", host.Trace);
+    }
+
+    [TestMethod]
+    [DataRow("before")]
+    [DataRow("idToken")]
+    [DataRow("accessToken")]
+    public async Task Disposal_during_session_adoption_does_not_commit_a_remembered_session(string pauseAt)
+    {
+        await using var host = await Host.CreateAsync();
+        await using var page = new Page(host.Services);
+        await page.StartAsync();
+        await page.RequestAsync();
+        await page.InputAsync("login-remember", true);
+        host.Storage.PauseAt = pauseAt;
+        var pending = page.VerifyAsync();
+        await host.Storage.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual("delivery,verify,validate,exchange", host.Trace);
+        if (pauseAt == "before")
+        {
+            Assert.IsFalse(host.Saved);
+            Assert.IsNull(host.Session.IDToken);
+        }
+        await page.CloseAsync();
+        host.Storage.Release.SetResult();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsNull(host.Destination);
+        Assert.IsFalse(host.Saved);
+        Assert.IsNull(host.Session.IDToken);
+        Assert.IsNull(host.Session.AccessToken);
+        Assert.IsFalse(await host.Session.GetAuthenticateStatus());
+    }
+
+    [TestMethod]
+    public async Task Canceled_cleanup_finishes_before_the_next_verified_login_adopts_a_session()
+    {
+        await using var host = await Host.CreateAsync();
+        await using var first = new Page(host.Services);
+        await first.StartAsync();
+        await first.RequestAsync();
+        host.Storage.PauseAt = "idToken";
+        await first.InputAsync("login-remember", true);
+        var pending = first.VerifyAsync();
+        await host.Storage.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await first.CloseAsync();
+
+        await using var next = new Page(host.Services);
+        await next.StartAsync();
+        await next.RequestAsync();
+        var replacing = next.VerifyAsync();
+        try
+        {
+            Assert.IsFalse(replacing.IsCompleted);
+            Assert.IsTrue(next.Disabled("login-verify"));
+        }
+        finally
+        {
+            host.Storage.Release.TrySetResult();
+        }
+        await Task.WhenAll(pending, replacing).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual("delivery,verify,validate,exchange,delivery,verify,validate,exchange", host.Trace);
+        Assert.IsTrue(await host.Session.GetAuthenticateStatus());
+        Assert.IsFalse(host.Saved);
+        Assert.AreEqual(Application + "/portal/orders", host.Destination);
+    }
+
+    [TestMethod]
+    public async Task Successful_notification_can_close_the_form_without_revoking_the_session()
+    {
+        await using var host = await Host.CreateAsync();
+        await using var page = new Page(host.Services);
+        await page.StartAsync();
+        await page.RequestAsync();
+        await page.InputAsync("login-remember", true);
+        var state = host.Services.GetRequiredService<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        Task? closing = null;
+        state.AuthenticationStateChanged += update =>
+        {
+            if (update.IsCompletedSuccessfully && update.Result.User.Identity?.IsAuthenticated == true)
+                closing = page.CloseAsync();
+        };
+        // Let the original render batch finish before the session notification removes the form.
+        host.Storage.PauseAt = "before";
+        var pending = page.VerifyAsync();
+        await host.Storage.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        host.Storage.Release.SetResult();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsNotNull(closing);
+        await closing;
+        Assert.IsTrue(await host.Session.GetAuthenticateStatus());
+        Assert.IsTrue(host.Saved);
+        Assert.IsNull(host.Destination);
+    }
+
     // Exercise the component's bound events through the built-in renderer.
 #pragma warning disable BL0006 // Render-tree inspection is confined to this test renderer.
     private sealed class Page(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)
@@ -177,6 +292,7 @@ public sealed class AppEmailLoginTests
             return [];
         }
 
+        internal bool Disabled(string id) => Attributes(id).Any(a => a.AttributeName == "disabled" && Equals(a.AttributeValue, true));
         internal bool Has(string id) => Attributes(id).Length != 0;
         internal bool HasCode() => Attributes("login-otp-input").Any(a => a.AttributeName == "value" && Equals(a.AttributeValue, Code));
 
@@ -194,12 +310,14 @@ public sealed class AppEmailLoginTests
     {
         private readonly List<string> calls = [];
         private readonly Storage storage = new();
+        internal Storage Storage => storage;
         internal ServiceProvider Services { get; private set; } = null!;
         internal string Trace => string.Join(",", calls);
         internal bool Saved => storage.HasTokens;
         internal IAuthenticator Session => Services.GetRequiredService<IAuthenticator>();
         internal string? Refuse { get; set; }
         internal TaskCompletionSource? Pause { get; set; }
+        internal TaskCompletionSource? Release { get; set; }
         internal bool Canceled { get; private set; }
         internal string? Destination { get; private set; }
         internal string ReturnTo { get; set; } = "/portal/orders";
@@ -275,7 +393,11 @@ public sealed class AppEmailLoginTests
             {
                 Pause.TrySetResult();
                 try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
-                finally { Canceled = token.IsCancellationRequested; }
+                finally
+                {
+                    Canceled = token.IsCancellationRequested;
+                    if (Release is not null) await Release.Task;
+                }
             }
 
             var response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
@@ -310,14 +432,39 @@ public sealed class AppEmailLoginTests
     private sealed class Storage : IJSRuntime, IJSObjectReference
     {
         private readonly Dictionary<string, string> data = [];
+        internal string? PauseAt { get; set; }
+        internal TaskCompletionSource Paused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int reads;
+
+        private async ValueTask<T> DelayAsync<T>(T value)
+        {
+            PauseAt = null;
+            Paused.SetResult();
+            await Release.Task;
+            return value;
+        }
+
         internal bool HasTokens => data.Any(x => (x.Key is "idToken" or "accessToken") && x.Value.Length != 0);
         public ValueTask<T> InvokeAsync<T>(string name, object?[]? args) => InvokeAsync<T>(name, default, args);
         public ValueTask<T> InvokeAsync<T>(string name, CancellationToken token, object?[]? args)
         {
             if (name == "import") return new((T)(object)this);
             string key = (string)args![0]!;
-            if (name == "getCache") return new((T)(object)data.GetValueOrDefault(key, ""));
-            if (name == "setCache") data[key] = (string)args[1]!;
+            if (name == "getCache")
+            {
+                var value = (T)(object)data.GetValueOrDefault(key, "");
+                // The first read initializes the session. The second clears prior grants after exchange.
+                if (key == "idToken" && PauseAt == "before" && ++reads == 2)
+                    return DelayAsync(value);
+                return new(value);
+            }
+            if (name == "setCache")
+            {
+                data[key] = (string)args[1]!;
+                if (PauseAt == key && data[key].Length != 0)
+                    return DelayAsync(default(T)!);
+            }
             return ValueTask.FromResult(default(T)!);
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

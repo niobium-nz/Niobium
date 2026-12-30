@@ -15,7 +15,7 @@
                 <div class="form-group">
                     <label for="email">Email address</label>
                     <input type="email" class="form-control" id="email" aria-describedby="emailHelp" placeholder="Enter email"
-                           disabled="@(IsStep2 || ViewModel.IsBusy)" @bind:get="ViewModel.UserInput.Username" @bind:set="SetEmail" />
+                           disabled="@(IsStep2 || IsBusy)" @bind:get="ViewModel.UserInput.Username" @bind:set="SetEmail" />
                     <small id="emailHelp" class="form-text text-muted" hidden="@IsStep1">We'll never share your email with anyone else.</small>
 
                     @if (ViewModel.UserInputValidation.ContainsKey(nameof(ViewModel.UserInput.Username)))
@@ -31,8 +31,8 @@
                         <div class="form-group">
                             <label for="login-otp-input">Six-digit code from your email</label>
                             <input id="login-otp-input" type="text" class="form-control" autocomplete="one-time-code"
-                                   inputmode="numeric" maxlength="6" disabled="@ViewModel.IsBusy" @bind="code" @bind:event="oninput" />
-                            <label><input id="login-remember" type="checkbox" disabled="@ViewModel.IsBusy" @bind="ViewModel.UserInput.IsRemember" /> Remember me</label>
+                                   inputmode="numeric" maxlength="6" disabled="@IsBusy" @bind="code" @bind:event="oninput" />
+                            <label><input id="login-remember" type="checkbox" disabled="@IsBusy" @bind="ViewModel.UserInput.IsRemember" /> Remember me</label>
                         </div>
                     }
                     @if (error is not null)
@@ -61,11 +61,11 @@
                     </div>
                     <input id="login-otp-input" type="text" style="display: none;" @bind="ViewModel.UserInput.Password" />
                 }
-                <button id="login-verify" class="btn btn-primary" disabled="@ViewModel.IsBusy" hidden="@IsStep1" @onclick="OnVerify">Login</button>
-                <button id="go-back" type="button" class="back-btn" hidden="@IsStep1" disabled="@ViewModel.IsBusy" @onclick="GoBack" aria-label="Change email address"><i class="fa-solid fa-arrow-left"></i></button>
-                <button id="login-next" class="btn btn-primary" @onclick="OnRequest" hidden="@IsStep2" disabled="@ViewModel.IsBusy">Next</button>
+                <button id="login-verify" class="btn btn-primary" disabled="@IsBusy" hidden="@IsStep1" @onclick="OnVerify">Login</button>
+                <button id="go-back" type="button" class="back-btn" hidden="@IsStep1" disabled="@IsBusy" @onclick="GoBack" aria-label="Change email address"><i class="fa-solid fa-arrow-left"></i></button>
+                <button id="login-next" class="btn btn-primary" @onclick="OnRequest" hidden="@IsStep2" disabled="@IsBusy">Next</button>
 
-                @if (ViewModel.IsBusy)
+                @if (IsBusy)
                 {
                     <div id="loading" class="loading"><i class="fa-solid fa-spinner fa-spin"></i></div>
                 }
@@ -130,12 +130,13 @@
     private string e = string.Empty;
     private string f = string.Empty;
 
+    private bool IsBusy => appCommand?.IsBusy ?? ViewModel.IsBusy;
     private bool IsStep1 => !ViewModel.IsChallenged;
     private bool IsStep2 => ViewModel.IsChallenged;
 
     private void SetEmail(string? email)
     {
-        if (IsStep1 && !ViewModel.IsBusy)
+        if (IsStep1 && !IsBusy)
             ViewModel.UserInput.Username = email;
     }
 
@@ -144,7 +145,7 @@
 
     private async Task OnLogin()
     {
-        if (ViewModel.IsBusy || lifetime.IsCancellationRequested) return;
+        if (IsBusy || lifetime.IsCancellationRequested) return;
         if (appCommand is null)
         {
             ViewModel.UserInput.Password = $"{a.Trim()}{b.Trim()}{c.Trim()}{d.Trim()}{e.Trim()}{f.Trim()}";
@@ -197,7 +198,7 @@
 
     private void GoBack()
     {
-        if (ViewModel.IsBusy) return;
+        if (IsBusy) return;
         error = null;
         code = a = b = c = d = e = f = string.Empty;
         ViewModel.UserInput.Password = null;
