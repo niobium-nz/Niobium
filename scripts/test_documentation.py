@@ -120,6 +120,8 @@ class DocumentationTests(unittest.TestCase):
             "IAppLoginClient": ["login"],
             "AppLoginResponse": ["login"],
             "AddAppLoginClient": ["login"],
+            "UseAppLogin": ["login"],
+            "AppEmailLoginCommand": ["login"],
             "ValidateBearerAsync": ["login"],
             "InteractiveAssertionVerified": ["login"],
             "ExistingBearerValidated": ["login"],

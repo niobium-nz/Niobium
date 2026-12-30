@@ -122,7 +122,7 @@ Functions consumers must expose a POST route matching the configured endpoint an
 
 Channel's exchange method no longer reads a token from the `Authorization` response header. Its Identity authentication method and resource-token method remain separate protocols. Update server and client packages together; the owner-approved breaking cutover does not require two permanent dialects.
 
-For standalone Identity verified-email login, inject `IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>`. Call `BeginAsync(email)`, then `RedeemAsync(new(email, challengeId, code))` with the original mailbox, challenge ID and eight ASCII digits including any leading zeroes. The legacy [EmailLogin component](../Niobium.Channel.Identity.Blazor/EmailLogin.razor) accepts six digits and cannot perform this flow. The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
+For standalone Identity verified-email login, inject `IIdentityChallengeClient<string, EmailChallengeResponse, VerifiedEmailCredential>`. Call `BeginAsync(email)`, then `RedeemAsync(new(email, challengeId, code))` with the original mailbox, challenge ID and eight ASCII digits including any leading zeroes. Both modes of the [EmailLogin component](../Niobium.Channel.Identity.Blazor/EmailLogin.razor) accept six digits and cannot perform this eight-digit flow. The first sends POST JSON to the configured app's `/applications/{app}/email-challenges`. The second preserves mailbox spelling, leading zeroes and challenge binding, sending POST Basic to the configured `/auth` endpoint. A successful challenge is exact one-field JSON, at most 1 KiB. Redemption accepts only a 200 plus exactly one bearer assertion (at most 8192 characters). This replaces the old six-digit TOTP UI for this Identity service without pretending every legacy login method uses the new flow.
 
 The shared client uses source-generated JSON metadata for challenge, exchange and resource-signature wire contracts, including in trimmed Blazor builds. The host UI keeps the challenge/application/mailbox in its pending transaction and obtains the assertion once. Injectable `IVerifiedIdentityAuthenticator.CompleteLoginAsync(assertion, remember)` exchanges that assertion using the same shared transport and establishes ordinary session state only on success; a returned `LoginResult.Error == "registration_required"` permits the UI to call its own protected registration domain API, then retry the same assertion without spending another email challenge. The pending assertion remains caller-owned in memory, not in browser storage or logs. Backend verification of the assertion and grants remains authoritative. Existing `IAuthenticator` login integrations remain source-compatible. In the Blazor WebAssembly client DI provider, the authentication state provider and update event handler alias the same per-browser instance, so sign-in/logout updates protected views without a forced browser reload. This browser singleton composition is not a multi-user server identity-state design. [Verified client tests](../tests/Niobium.Platform.Tests/VerifiedEmailClientTests.cs) cover exact transport, rejected challenge/redemption, error/retry without duplicate challenge, and the remember choice across automatic renewal, resource-signature caching, reopening, and logout. A session is restored only when a saved Identity assertion exists; stray persisted grants from an older non-remembered session are cleared instead of restoring that session.
 
@@ -333,6 +333,36 @@ In a browser, allow the matching origin, JSON content type and Authorization
 header on preflight. Expose Authorization on the assertion response. Test both
 a failed validation with no exchange and a successful validation followed by
 the existing registration and exchange workflow.
+
+For a single-user Blazor WebAssembly app that can proceed directly to
+exchange, keep the existing [`AddIdentityBlazor` setup](../Niobium.Channel.Identity.Blazor/README.md#getting-started)
+and add the browser registration above. After the server and relying
+application support this protocol, select it when creating the component.
+
+```razor
+@using Niobium.Channel.Identity.Blazor
+
+<EmailLogin UseAppLogin="true" />
+```
+
+`<EmailLogin />` retains the scalar login even with the app client registered.
+Opting in requires that client. Recreate the component to change the selection.
+The [app command](../Niobium.Channel.Identity.Blazor/AppEmailLoginCommand.cs)
+reuses the email and TOTP view models, sends the mailbox for delivery, then
+resubmits it with the six ASCII digits, including leading zeroes. No challenge
+identifier or pending login is stored. Changing the address clears the code
+and the remember choice. Leaving the page cancels pending work. A refused
+or interrupted operation never selects a legacy route or automatically resends.
+
+Only a verified interactive assertion reaches `CompleteLoginAsync`.
+Remember me starts unchecked. Selecting it permits the ordinary browser
+token storage described above. An accepted return URL must be inside the
+current app's base URI. Client navigation preserves an in-memory session.
+Keep a service-owned flow if it needs registration, consent or another
+operation before exchange. A successful login still needs server-side grants.
+[Component tests](../tests/Niobium.Platform.Tests/AppEmailLoginTests.cs)
+cover the bound events and HTTP sequence with isolated substitutes for
+the remote endpoints and browser storage.
 
 The factory receives the credential-specific client and resolving provider.
 Repeated registration keeps the first factory per collection. For per-operation

@@ -25,7 +25,7 @@ public sealed class QualifiedAppLoginTests
     };
 
     // Use the framework's real assertion issuer and validator with disposable test keys.
-    private static ServiceProvider Issuer(string? mismatch = null)
+    internal static ServiceProvider Issuer(string? mismatch = null)
     {
         using RSA signer = RSA.Create(2048);
         using RSA? other = mismatch == "signature" ? RSA.Create(2048) : null;
