@@ -1,21 +1,34 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using Niobium.Identity;
 using static Niobium.Channel.Identity.IdentityCredentialTransport;
 
 namespace Niobium.Channel.Identity;
 
-/// <summary>Unregistered typed interactive request and structural response seam.</summary>
-/// <remarks>The caller must supply the existing credential-safe configured client
-/// (no logging, redirects or unsafe retry). This source does not register a
-/// client, validate assertions, expose a bearer value or establish a session.</remarks>
-internal sealed class AppLoginClient : IAppLoginClient
+/// <summary>Posts interactive logins or validates an existing bearer for one registered app.</summary>
+/// <remarks>Use a credential-safe client without logging, redirects or unsafe retries. The trusted
+/// validator must check the signature, algorithm, issuer, lifetime, exact application audience and
+/// subject. Server hosts can pass PrincipalParser.ParseIdentityAssertionAsync. This client does
+/// not establish a session, exchange an assertion or retain a password.</remarks>
+public sealed class AppLoginClient : IAppLoginClient
 {
     private readonly HttpClient httpClient;
     private readonly IdentityAssertionOptions configured;
     private readonly Uri endpoint;
+    private readonly Func<string, string, CancellationToken, Task<ClaimsPrincipal>>? validateAssertion;
 
+    public AppLoginClient(HttpClient httpClient, IdentityAssertionOptions options,
+        Func<string, string, CancellationToken, Task<ClaimsPrincipal>> validateAssertion)
+        : this(httpClient, options)
+    {
+        this.validateAssertion = validateAssertion ?? throw new ArgumentNullException(nameof(validateAssertion));
+        if (endpoint.AbsolutePath != $"/applications/{configured.App:D}/auth")
+            throw new ArgumentException("Select an Identity origin without a path.", nameof(options));
+    }
+
+    // The internal structural fixture never releases an assertion.
     internal AppLoginClient(HttpClient httpClient, IdentityAssertionOptions options)
     {
         this.httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -33,8 +46,27 @@ internal sealed class AppLoginClient : IAppLoginClient
         cancellationToken.ThrowIfCancellationRequested();
         RefuseExplicitAuthority(httpClient.DefaultRequestHeaders);
         AppLoginWireRequest wire = AppLoginWireContract.Encode(request);
-        using ReadOnlyMemoryContent content = new(wire.Json);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return await SendAsync(wire.Shape, wire.Json, null, cancellationToken);
+    }
+
+    /// <summary>Ask the configured app to validate an existing assertion. A 204 never issues a token.</summary>
+    public async Task<AppLoginResponse> ValidateBearerAsync(string assertion, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (validateAssertion is null)
+            throw new InvalidOperationException("A configured app login client is required.");
+        RefuseExplicitAuthority(httpClient.DefaultRequestHeaders);
+        if (!IsSingleBearer(assertion))
+            throw new ArgumentException("One bearer assertion is required.", nameof(assertion));
+        return await SendAsync(AppLoginWireShape.BearerValidation, default, assertion, cancellationToken);
+    }
+
+    private async Task<AppLoginResponse> SendAsync(AppLoginWireShape shape, ReadOnlyMemory<byte> json,
+        string? bearer, CancellationToken cancellationToken)
+    {
+        using ReadOnlyMemoryContent? content = bearer is null ? new(json) : null;
+        if (content is not null)
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using HttpRequestMessage message = new(HttpMethod.Post, endpoint) { Content = content };
         try
         {
@@ -48,33 +80,23 @@ internal sealed class AppLoginClient : IAppLoginClient
         }
         if (message.Method != HttpMethod.Post || message.RequestUri is not { IsAbsoluteUri: true } selected ||
             !string.Equals(selected.AbsoluteUri, endpoint.AbsoluteUri, StringComparison.Ordinal) ||
-            !ReferenceEquals(message.Content, content) || !TryReadJsonMetadata(content, out long? declaredLength) ||
-            (declaredLength is long length && length != wire.Json.Length) || content.Headers.ContentLength != wire.Json.Length ||
-            HasCredentialHeader(content.Headers) || content.Headers.NonValidated.Contains("Host"))
+            !ReferenceEquals(message.Content, content) ||
+            (content is not null && (!TryReadJsonMetadata(content, out long? declaredLength) ||
+                (declaredLength is long length && length != json.Length) || content.Headers.ContentLength != json.Length ||
+                HasCredentialHeader(content.Headers) || content.Headers.NonValidated.Contains("Host"))))
             throw new InvalidOperationException("The configured interactive request shape is unconfirmed.");
         RefuseExplicitAuthority(message.Headers);
         RefuseExplicitAuthority(httpClient.DefaultRequestHeaders);
+        if (bearer is not null)
+            message.Headers.Authorization = new AuthenticationHeaderValue(AuthenticationScheme.BearerLoginScheme, bearer);
         using CancellationTokenSource deadline = StartCredentialDeadline(httpClient, cancellationToken);
         try
         {
             deadline.Token.ThrowIfCancellationRequested();
             using HttpResponseMessage response = await httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            AppLoginAssertionHeaderEvidence header = ReadHeaderEvidence(response);
-            ReadOnlyMemory<byte> prompt = ReadOnlyMemory<byte>.Empty;
-            if (header == AppLoginAssertionHeaderEvidence.None &&
-                ((response.StatusCode == HttpStatusCode.Accepted && wire.Shape == AppLoginWireShape.EmailDelivery) ||
-                 (response.StatusCode == HttpStatusCode.Forbidden && wire.Shape == AppLoginWireShape.UsernamePassword)))
-            {
-                prompt = await ReadPromptAsync(response.Content, deadline.Token);
-                // A complete positive prompt may not carry a contradictory
-                // credential field in the now-observed response trailers.
-                header = ReadHeaderEvidence(response);
-            }
+            AppLoginResponse result = await ReadResponseAsync(shape, response, deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
-            // Deliberately do not read the 200 body or any unobserved trailers.
-            // This is header-only candidate evidence, never an assertion value
-            // or a complete verified authentication response.
-            return AppLoginResponse.FromStructuralEvidence(wire.Shape, response.StatusCode, header, prompt);
+            return result;
         }
         catch (Exception error) when (IsOrdinaryInjectedFailure(error))
         {
@@ -87,6 +109,91 @@ internal sealed class AppLoginClient : IAppLoginClient
             if (deadline.IsCancellationRequested)
                 throw new OperationCanceledException("The interactive request deadline was reached.", deadline.Token);
             throw new InvalidDataException("The interactive request transport was unconfirmed.");
+        }
+    }
+
+    private async Task<AppLoginResponse> ReadResponseAsync(AppLoginWireShape shape, HttpResponseMessage response, CancellationToken token)
+    {
+        HttpStatusCode status = response.StatusCode;
+        AppLoginAssertionHeaderEvidence header = ReadHeaderEvidence(response, out string? candidate);
+        ReadOnlyMemory<byte> prompt = default;
+        if (header == AppLoginAssertionHeaderEvidence.None &&
+            ((status == HttpStatusCode.Accepted && shape == AppLoginWireShape.EmailDelivery) ||
+             (status == HttpStatusCode.Forbidden && shape == AppLoginWireShape.UsernamePassword)))
+        {
+            prompt = await ReadPromptAsync(response.Content, token);
+            header = ReadHeaderEvidence(response, out _);
+        }
+        AppLoginResponse result = AppLoginResponse.FromStructuralEvidence(shape, status, header, prompt);
+        if (validateAssertion is null)
+            return result;
+        if (result.RequestedMethod is not null)
+            return IsNoStore(response) ? result : AppLoginResponse.Invalid(status);
+        if (result.Outcome is not (AppLoginOutcome.InteractiveAssertionCandidate or AppLoginOutcome.ExistingBearerValidationCandidate))
+            return result;
+
+        // Only a complete response can qualify. Reading an empty body may surface trailers.
+        bool empty = await IsEmptyAsync(response, token);
+        if (!empty || response.StatusCode != status || !IsNoStore(response) || ReadHeaderEvidence(response, out string? final) != header ||
+            !string.Equals(candidate, final, StringComparison.Ordinal))
+            return AppLoginResponse.Invalid(status);
+        if (result.Outcome == AppLoginOutcome.ExistingBearerValidationCandidate)
+            return AppLoginResponse.Validated();
+        if (candidate is null)
+            return AppLoginResponse.Invalid(status);
+
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            ClaimsPrincipal principal = await validateAssertion(candidate, configured.App.ToString("D"), token).WaitAsync(token);
+            return IsAppPrincipal(principal) ? AppLoginResponse.Verified(candidate) : AppLoginResponse.Invalid(status);
+        }
+        catch (Niobium.ApplicationException error) when (error.ErrorCode == InternalError.AuthenticationRequired)
+        {
+            // A bad assertion on a 200 is a protocol failure, never a credential rejection by the server.
+            return AppLoginResponse.Invalid(status);
+        }
+    }
+
+    private bool IsAppPrincipal(ClaimsPrincipal? principal)
+    {
+        if (principal?.Identities.Take(2).ToArray() is not [{ IsAuthenticated: true } identity])
+            return false;
+        Claim[] subjects = identity.FindAll(ClaimTypes.Sid).Take(2).ToArray();
+        Claim[] apps = identity.FindAll(ClaimTypes.GroupSid).Take(2).ToArray();
+        return subjects.Length == 1 && Guid.TryParse(subjects[0].Value, out Guid user) && user != Guid.Empty &&
+            apps.Length == 1 && Guid.TryParse(apps[0].Value, out Guid app) && app == configured.App;
+    }
+
+    private static bool IsNoStore(HttpResponseMessage response) =>
+        response.Headers.NonValidated.TryGetValues("Cache-Control", out HeaderStringValues values) &&
+        CacheControlHeaderValue.TryParse(string.Join(",", values), out CacheControlHeaderValue? policy) && policy.NoStore;
+
+    private static bool EmptyMetadata(HttpResponseMessage response)
+    {
+        var headers = response.Content.Headers.NonValidated;
+        if (response.Headers.NonValidated.TryGetValues("Transfer-Encoding", out HeaderStringValues encodings) &&
+            (response.StatusCode != HttpStatusCode.OK || headers.Contains("Content-Length") || encodings.Count != 1 ||
+                !string.Equals(encodings.First(), "chunked", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return !headers.Contains("Content-Encoding") &&
+            (!headers.TryGetValues("Content-Length", out HeaderStringValues lengths) ||
+                (lengths.Count == 1 && lengths.First() == "0"));
+    }
+
+    private static async Task<bool> IsEmptyAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        if (!EmptyMetadata(response))
+            return false;
+        try
+        {
+            await response.Content.LoadIntoBufferAsync(1, token);
+            byte[] body = await response.Content.ReadAsByteArrayAsync(token);
+            return body.Length == 0 && EmptyMetadata(response);
+        }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            return false;
         }
     }
 
@@ -103,8 +210,9 @@ internal sealed class AppLoginClient : IAppLoginClient
     {
         // The ordinary configured client derives Host/authority from the fixed
         // URI. No explicit alternative or duplicate Host selector is necessary.
-        if (HasCredentialHeader(headers) || headers.NonValidated.Contains("Host"))
-            throw new InvalidOperationException("The interactive request must not include a separate authority or existing credential header.");
+        if (HasCredentialHeader(headers) || headers.NonValidated.Contains("Host") ||
+            headers.NonValidated.Contains("Cookie") || headers.NonValidated.Contains("Transfer-Encoding"))
+            throw new InvalidOperationException("The app login request cannot override authority, credentials or framing.");
     }
 
     private static bool TryReadJsonMetadata(HttpContent content, out long? declaredLength)
@@ -136,8 +244,9 @@ internal sealed class AppLoginClient : IAppLoginClient
         return true;
     }
 
-    private static AppLoginAssertionHeaderEvidence ReadHeaderEvidence(HttpResponseMessage response)
+    private static AppLoginAssertionHeaderEvidence ReadHeaderEvidence(HttpResponseMessage response, out string? candidate)
     {
+        candidate = null;
         if (response.Headers.NonValidated.Contains(Niobium.Identity.Constants.IDTokenHeaderKey) ||
             HasCredentialHeader(response.Content.Headers) || HasCredentialHeader(response.TrailingHeaders))
             return AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
@@ -145,24 +254,26 @@ internal sealed class AppLoginClient : IAppLoginClient
             return AppLoginAssertionHeaderEvidence.None;
         if (response.StatusCode != HttpStatusCode.OK)
             return AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
-        string? candidate = ReadSingleBearerCandidate(values);
-        if (candidate is null)
-            return AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
-        // Unlike the old scalar value-returning path, this is simply a single
-        // RFC bearer token shape. Reject a composite value rather than calling
-        // it a positive candidate. No signature, claim or identity is checked.
+        candidate = ReadSingleBearerCandidate(values);
+        return IsSingleBearer(candidate) ? AppLoginAssertionHeaderEvidence.SingleCandidate : AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
+    }
+
+    private static bool IsSingleBearer(string? candidate)
+    {
+        if (candidate is not { Length: > 0 and <= MaximumBearerCharacters })
+            return false;
         int padding = candidate.IndexOf('=');
         if (padding < 0)
             padding = candidate.Length;
         if (padding == 0)
-            return AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
+            return false;
         for (int i = 0; i < candidate.Length; i++)
         {
             char c = candidate[i];
             if (i < padding ? !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_' or '~' or '+' or '/') : c != '=')
-                return AppLoginAssertionHeaderEvidence.InvalidOrMultiple;
+                return false;
         }
-        return AppLoginAssertionHeaderEvidence.SingleCandidate;
+        return true;
     }
 
     private static async Task<ReadOnlyMemory<byte>> ReadPromptAsync(HttpContent content, CancellationToken token)

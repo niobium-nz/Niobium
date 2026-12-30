@@ -25,6 +25,7 @@ namespace Niobium.Channel.Identity
             return deadline;
         }
 
+        internal const int MaximumBearerCharacters = 8192;
         internal const int MaximumExchangeResponseBytes = 256 * 1024;
 
         internal static async Task<TokenExchangeResponse> ReadExchangeAsync(HttpResponseMessage response, CancellationToken token)
@@ -121,15 +122,14 @@ namespace Niobium.Channel.Identity
             return result;
         }
 
-        // Preserve the existing scalar client's exact header grammar. The held
-        // typed client uses this only as structural evidence; it never exposes
-        // the candidate or interprets it as a validated assertion.
+        // Preserve the existing scalar client's exact header grammar. The typed
+        // client still has to validate a candidate before returning a credential.
         internal static string? ReadSingleBearerCandidate(IEnumerable<string> values)
         {
             string[] headers = values.Take(2).ToArray();
             if (headers.Length == 1 && AuthenticationHeaderValue.TryParse(headers[0], out AuthenticationHeaderValue? bearer)
                 && String.Equals(bearer.Scheme, AuthenticationScheme.BearerLoginScheme, StringComparison.OrdinalIgnoreCase)
-                && bearer.Parameter is { Length: > 0 and <= 8192 } assertion
+                && bearer.Parameter is { Length: > 0 and <= MaximumBearerCharacters } assertion
                 && assertion.All(c => Char.IsAscii(c) && !Char.IsWhiteSpace(c) && !Char.IsControl(c)))
                 return assertion;
             return null;

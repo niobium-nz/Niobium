@@ -119,6 +119,10 @@ class DocumentationTests(unittest.TestCase):
             "AppLoginEntry": ["login"],
             "IAppLoginClient": ["login"],
             "AppLoginResponse": ["login"],
+            "AddAppLoginClient": ["login"],
+            "ValidateBearerAsync": ["login"],
+            "InteractiveAssertionVerified": ["login"],
+            "ExistingBearerValidated": ["login"],
             "RFC 8693": [
                 "exchange"
             ],
