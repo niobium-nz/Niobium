@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -146,7 +147,9 @@ public sealed class AppEmailLoginTests
     }
 
     [TestMethod]
-    public async Task Recreated_login_is_enabled_after_disposal_completes()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Recreated_login_is_enabled_after_disposal_completes(bool useApp)
     {
         await using var host = await Host.CreateAsync();
         host.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -158,7 +161,7 @@ public sealed class AppEmailLoginTests
         await host.Pause.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await page.CloseAsync();
         await using var replacement = new Page(host.Services);
-        await replacement.StartAsync();
+        await replacement.StartAsync(useApp);
         host.Release.SetResult();
         await pending.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsFalse(host.Services.GetRequiredService<ILoadingStateService>().IsBusy(BusyGroups.Login));
@@ -166,7 +169,7 @@ public sealed class AppEmailLoginTests
         Assert.IsFalse(replacement.Disabled("login-next"));
         Assert.IsFalse(replacement.Has("loading"));
         await replacement.RequestAsync();
-        Assert.AreEqual("delivery,verify,delivery", host.Trace);
+        Assert.AreEqual(useApp ? "delivery,verify,delivery" : "delivery,verify,legacy", host.Trace);
     }
 
     [TestMethod]
@@ -184,14 +187,22 @@ public sealed class AppEmailLoginTests
         var pending = page.VerifyAsync();
         await host.Storage.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual("delivery,verify,validate,exchange", host.Trace);
-        if (pauseAt == "before")
-        {
-            Assert.IsFalse(host.Saved);
-            Assert.IsNull(host.Session.IDToken);
-        }
         await page.CloseAsync();
-        host.Storage.Release.SetResult();
-        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        var provider = host.Services.GetRequiredService<AuthenticationStateProvider>();
+        try
+        {
+            // Navigation can query authentication while a non-cancelable storage call is pending.
+            var destination = await provider.GetAuthenticationStateAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(destination.User.Identity?.IsAuthenticated == true);
+            Assert.IsNull(host.Session.IDToken);
+            Assert.IsNull(host.Session.AccessToken);
+            Assert.AreEqual("delivery,verify,validate,exchange", host.Trace);
+        }
+        finally
+        {
+            host.Storage.Release.TrySetResult();
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        }
         Assert.IsNull(host.Destination);
         Assert.IsFalse(host.Saved);
         Assert.IsNull(host.Session.IDToken);
@@ -240,7 +251,7 @@ public sealed class AppEmailLoginTests
         await page.StartAsync();
         await page.RequestAsync();
         await page.InputAsync("login-remember", true);
-        var state = host.Services.GetRequiredService<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        var state = host.Services.GetRequiredService<AuthenticationStateProvider>();
         Task? closing = null;
         state.AuthenticationStateChanged += update =>
         {

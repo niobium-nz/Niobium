@@ -451,6 +451,57 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public async Task A_late_renewal_cannot_restore_or_replace_a_superseded_session(bool replace, bool denied)
+        {
+            Guid user = Guid.NewGuid();
+            Guid other = Guid.NewGuid();
+            string replacement = Token(other);
+            BrowserCache storage = new() { IDToken = Token(user) };
+            TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using Handler handler = new(async request =>
+            {
+                bool renewing = started.TrySetResult();
+                if (renewing)
+                {
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (denied)
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new TokenExchangeResponse
+                    {
+                        AccessToken = renewing ? Token(user) : replacement, IssuedTokenType = TokenExchangeProtocol.AccessTokenType,
+                        TokenType = "Bearer", ExpiresIn = 300
+                    }),
+                };
+            });
+            using HttpClient http = new(handler);
+            var options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            var status = authenticator.GetAuthenticateStatus();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (replace)
+            {
+                var login = await authenticator.CompleteLoginAsync(Token(other), remember: true);
+                Assert.IsTrue(login.IsSuccess);
+            }
+            else
+                await authenticator.LogoutAsync();
+            release.SetResult();
+            Assert.IsFalse(await status.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.AreEqual(replace, authenticator.IDToken != null);
+            Assert.AreEqual(replace, storage.IDToken != null);
+            Assert.IsTrue((replace ? replacement : null) == authenticator.AccessToken?.EncodedToken);
+            Assert.IsTrue((replace ? replacement : null) == storage.AccessToken);
+        }
+
+        [TestMethod]
         public async Task Complete_login_reports_normalized_unauthorized_to_the_consumer()
         {
             using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)

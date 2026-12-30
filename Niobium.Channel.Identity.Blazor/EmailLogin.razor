@@ -110,7 +110,7 @@
     {
         if (UseAppLogin)
         {
-            appCommand = new(AppClient.Value, Authenticator.Value, Loading, Navigator, lifetime.Token);
+            appCommand = new(AppClient.Value, Authenticator.Value, Navigator, lifetime.Token);
             ViewModel = new EmailLoginViewModel(Loading, appCommand);
         }
         else
@@ -130,7 +130,9 @@
     private string e = string.Empty;
     private string f = string.Empty;
 
-    private bool IsBusy => appCommand?.IsBusy ?? ViewModel.IsBusy;
+    // A canceled request may still be unwinding when a different form renders.
+    private bool submitting;
+    private bool IsBusy => appCommand is null ? ViewModel.IsBusy : submitting;
     private bool IsStep1 => !ViewModel.IsChallenged;
     private bool IsStep2 => ViewModel.IsChallenged;
 
@@ -164,6 +166,7 @@
         appCommand.Remember = ViewModel.UserInput.IsRemember;
         ViewModel.UserInput.Password = verifying ? code : null;
         code = string.Empty;
+        submitting = true;
         try
         {
             await ViewModel.OnLogin();
@@ -179,6 +182,7 @@
         }
         finally
         {
+            submitting = false;
             ViewModel.UserInput.Password = null;
         }
     }

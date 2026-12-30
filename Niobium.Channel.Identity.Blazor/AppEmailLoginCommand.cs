@@ -6,13 +6,9 @@ namespace Niobium.Channel.Identity.Blazor;
 internal sealed class AppEmailLoginCommand(
     IAppLoginClient client,
     IVerifiedIdentityAuthenticator authenticator,
-    ILoadingStateService loading,
     INavigator navigator,
     CancellationToken lifetime) : ICommand<TOTPLoginCommandParameter, LoginResult>
 {
-    // A replacement component may render while the old request is still unwinding.
-    private readonly string busyName = Guid.NewGuid().ToString("N");
-    internal bool IsBusy => loading.IsBusy(BusyGroups.Login, busyName);
     internal bool Remember { get; set; }
 
     public async Task<LoginResult> ExecuteAsync(TOTPLoginCommandParameter parameter, CancellationToken cancellationToken = default)
@@ -20,7 +16,6 @@ internal sealed class AppEmailLoginCommand(
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken);
         CancellationToken token = linked.Token;
         token.ThrowIfCancellationRequested();
-        using var busy = loading.SetBusy(BusyGroups.Login, busyName);
         AppLoginEntry entry = parameter.TOTP is string code
             ? AppLoginEntry.EmailVerification(parameter.Username, code)
             : AppLoginEntry.EmailDelivery(parameter.Username);

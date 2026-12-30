@@ -23,40 +23,51 @@ namespace Niobium.Channel.Identity
         private static string? savedAccessToken;
         private readonly Dictionary<string, StorageSignature> signatures = [];
 
-        public JsonWebToken? IDToken { get; private set; }
-
-        public JsonWebToken? AccessToken { get; private set; }
+        // The authentication state provider can run while browser storage is awaiting JS.
+        // Only the completing login may inspect the candidate until it is committed.
+        private volatile bool adoptingSession;
+        private JsonWebToken? identityToken;
+        private JsonWebToken? accessToken;
+        public JsonWebToken? IDToken => adoptingSession ? null : identityToken;
+        public JsonWebToken? AccessToken => adoptingSession ? null : accessToken;
 
         public async Task<bool> GetAuthenticateStatus(CancellationToken cancellationToken = default)
         {
             await InitializeAsync();
+            if (adoptingSession)
+                return false;
 
-            bool tokenRevoked = false;
+            bool authenticated = await CheckSessionAsync(cancellationToken);
+            return authenticated && !adoptingSession;
+        }
+
+        private bool IsCurrent(JsonWebToken? token, DateTime now) =>
+            token != null && now - token.ValidFrom > -options.Value.MaxClockSkewTolerence
+                && token.ValidTo - now > -options.Value.MaxClockSkewTolerence;
+
+        private async Task<bool> CheckSessionAsync(CancellationToken cancellationToken)
+        {
+            var identity = identityToken;
+            var bearer = accessToken;
             DateTime now = DateTime.UtcNow;
-            if (AccessToken != null)
-            {
-                if (now - AccessToken.ValidFrom > -options.Value.MaxClockSkewTolerence
-                    && AccessToken.ValidTo - now > -options.Value.MaxClockSkewTolerence)
-                {
-                    return true;
-                }
+            if (IsCurrent(bearer, now))
+                return true;
 
+            bool tokenRevoked = bearer != null;
+            if (tokenRevoked)
+            {
                 await InitializeAccessTokenAsync(null, false);
-                tokenRevoked = true;
+                if (!ReferenceEquals(identity, identityToken))
+                    return false;
             }
 
-            if (IDToken != null
-                && now - IDToken.ValidFrom > -options.Value.MaxClockSkewTolerence
-                && IDToken.ValidTo - now > -options.Value.MaxClockSkewTolerence)
+            if (identity != null && IsCurrent(identity, now))
             {
-                await RefreshAccessTokenAsync(IDToken.EncodedToken, rememberSession, cancellationToken);
-                now = DateTime.UtcNow;
-                if (AccessToken != null
-                    && now - AccessToken.ValidFrom > -options.Value.MaxClockSkewTolerence
-                    && AccessToken.ValidTo - now > -options.Value.MaxClockSkewTolerence)
-                {
+                await RefreshAccessTokenAsync(identity.EncodedToken, rememberSession, cancellationToken);
+                if (!ReferenceEquals(identity, identityToken))
+                    return false;
+                if (IsCurrent(accessToken, DateTime.UtcNow))
                     return true;
-                }
             }
 
             if (tokenRevoked)
@@ -70,7 +81,7 @@ namespace Niobium.Channel.Identity
         {
             await InitializeAsync();
             bool authenticated = await GetAuthenticateStatus(cancellationToken);
-            return authenticated ? AccessToken!.Claims : null;
+            return authenticated ? AccessToken?.Claims : null;
         }
 
         public virtual async Task<LoginResult> LoginAsync(string scheme, string identity, string? credential, bool remember, CancellationToken cancellationToken = default)
@@ -148,6 +159,7 @@ namespace Niobium.Channel.Identity
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Always clear prior resource-token state before adopting a different login.
+                adoptingSession = true;
                 await LogoutAsync(CancellationToken.None);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Token == null)
@@ -158,12 +170,18 @@ namespace Niobium.Channel.Identity
                 cancellationToken.ThrowIfCancellationRequested();
                 await InitializeAccessTokenAsync(result.Token, remember);
                 cancellationToken.ThrowIfCancellationRequested();
-                bool success = await GetAuthenticateStatus(cancellationToken);
+                bool success = await CheckSessionAsync(cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+                if (!success)
+                {
+                    await LogoutAsync(CancellationToken.None);
+                    return new LoginResult();
+                }
 
                 // Publishing success may itself dispose the form. The session is committed here.
-                await OnAuthenticationUpdated(success, CancellationToken.None);
-                return new LoginResult { IsSuccess = success, StatusCode = success ? HttpStatusCode.OK : null };
+                adoptingSession = false;
+                await OnAuthenticationUpdated(true, CancellationToken.None);
+                return new LoginResult { IsSuccess = true, StatusCode = HttpStatusCode.OK };
             }
             catch (Exception)
             {
@@ -172,6 +190,7 @@ namespace Niobium.Channel.Identity
             }
             finally
             {
+                adoptingSession = false;
                 verifiedLoginLock.Release();
             }
         }
@@ -179,7 +198,10 @@ namespace Niobium.Channel.Identity
         public async Task LogoutAsync(CancellationToken cancellationToken = default)
         {
             await InitializeAsync();
+            // Invalidate in-memory grants before the first asynchronous storage operation.
             rememberSession = false;
+            accessToken = null;
+            signatures.Clear();
             await InitializeIDTokenAsync(null, false);
             await OnAuthenticationUpdated(false, cancellationToken);
         }
@@ -316,7 +338,7 @@ namespace Niobium.Channel.Identity
 
         protected async Task InitializeIDTokenAsync(string? token, bool remember)
         {
-            IDToken = string.IsNullOrWhiteSpace(token) ? null : new JsonWebToken(token);
+            identityToken = string.IsNullOrWhiteSpace(token) ? null : new JsonWebToken(token);
             string? savedToken = await GetSavedIDTokenAsync();
             bool isChanged = savedToken != token;
 
@@ -340,7 +362,7 @@ namespace Niobium.Channel.Identity
 
         protected async Task InitializeAccessTokenAsync(string? token, bool remember)
         {
-            AccessToken = string.IsNullOrWhiteSpace(token) ? null : new JsonWebToken(token);
+            accessToken = string.IsNullOrWhiteSpace(token) ? null : new JsonWebToken(token);
 
             string? savedToken = await GetSavedAccessTokenAsync();
             bool isChanged = savedToken != token;
@@ -381,7 +403,13 @@ namespace Niobium.Channel.Identity
         protected virtual async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, bool remember, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(idToken, nameof(idToken));
+            // Logout and replacement may finish while a renewal is in flight. Neither a
+            // late token nor an old rejection may change the replacement session.
+            var identity = identityToken;
             AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(idToken, cancellationToken);
+            if (!ReferenceEquals(identity, identityToken))
+                return result;
+
             if (result.Token != null)
             {
                 await InitializeAccessTokenAsync(result.Token, remember);

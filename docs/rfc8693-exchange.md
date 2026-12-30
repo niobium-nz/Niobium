@@ -357,8 +357,11 @@ or interrupted operation never selects a legacy route or automatically resends.
 Leaving the page cancels pending work. `DefaultAuthenticator` serializes
 verified completions on the same instance. If cancellation interrupts session
 setup, cleanup clears partial grants before another verified login can save a
-session. The final authentication notification is the commit point. A page
-closed by that notification keeps its successful session. A client cancellation
+session. While storage writes are pending, the same authenticator exposes
+no candidate tokens or claims. A state query cannot start a renewal for
+that candidate. Responses to a renewal from a previous session cannot
+restore its bearer after logout. The final authentication notification is
+the commit point. A page closed by it keeps its successful session. A client cancellation
 cannot recall an email or undo a credential the server already accepted.
 
 Only a verified interactive assertion reaches `CompleteLoginAsync`.
