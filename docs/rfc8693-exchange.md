@@ -115,7 +115,7 @@ A public client ID identifies a registration; it does not authenticate a confide
 <a id="rule-login"></a>
 
 <!-- rule:login -->
-Use the typed challenge or PIN client for the chosen method. Verified email binds the original mailbox, challenge ID and eight digits. CompleteLoginAsync exchanges the assertion. Keep pending credentials in memory, disable redirects and unsafe retries, and test renewal, account switching and logout.
+Use the registered challenge or PIN client for current login. Legacy verified email binds the mailbox, challenge ID and eight digits. The opt-in app login accepts six-digit strings and requires a trusted assertion validator. Coordinate server and consumer migration before switching. Keep exchange separate, avoid credential storage, redirects and unsafe retries, and test account switching and logout.
 <!-- /rule -->
 
 Functions consumers must expose a POST route matching the configured endpoint and fail closed when middleware does not handle it. Their old GET-only binding and empty success fallback are not repaired by installing a package. A service that combines authorization-code and exchange grants needs an intentional grant dispatcher, not generic middleware that rejects the other grant or all scopes.
@@ -239,7 +239,7 @@ their current contract until the coherent service and consumer migration is
 reviewed and verified. Do not switch these callers on the basis of a held
 serializer, structure test, or newly compiled source alone.
 
-The exact downstream declared baselines remain different: Invoicing
+The earlier downstream baselines used different versions. Invoicing
 [main `d5e3f987`](https://github.com/niobium-nz/Niobium.Invoicing/tree/d5e3f987ef7a0ab2ab1da6bf6ee4d07f79d1c411)
 Server declares Channel.Identity 5.0.164 and Platform.Identity 5.0.169,
 while Core declares Identity 5.0.178. Portal
@@ -290,78 +290,93 @@ rather than replacing it. No app, User, policy, public continuation, stored
 credential or legacy packed value is inferred. An invalid complete set produces
 no wire body. Do not directly serialize or log these CLR inputs.
 
-The separate additive [`IAppLoginClient`](../Niobium.Channel.Identity/IAppLoginClient.cs)
-contract takes the immutable typed request and cancellation, and returns
-[`AppLoginResponse`](../Niobium.Channel.Identity/AppLoginResponse.cs). The held internal [structural client](../Niobium.Channel.Identity/AppLoginClient.cs)
-implements that interface with the already selected configured application and
-origin, never the request. It requires the exact canonical configured URI
-and refuses explicit Host or existing credential headers; ordinary HTTP
-Host derives from that fixed URI. It uses the existing credential-safe
-supplied HttpClient and request-wide deadline. It is not registered, does not replace
-an active route, and does not expose an assertion value. The existing
-`IAuthenticator`, `LoginResult`, `IVerifiedIdentityAuthenticator`, generic
-assertion/challenge clients, commands, UI and registered client selection
-remain unchanged. The structural client is not a completed sign-in client.
+#### Opt-in app login and assertion verification
 
-The pure response classifier accepts only the matching exact bounded method
-prompt for a delivery request or username-only request, and keeps denial,
-malformed, rejected, throttled and unavailable outcomes separate. An unknown or
-uninitialized request shape always refuses. A 200 with merely structural
-assertion-header evidence is an **interactive assertion candidate**, not
-authentication or a validated assertion. The 200 body is ignored by this
-classifier, not interpreted as a prompt or validated as a response. The held structural client reads only a relevant matching JSON prompt with
-the existing 1024-byte maximum retained buffer. It requires one exact JSON
-media type, absent or a supported single UTF-8 charset, no still-declared
-content encoding and unambiguous declared length if supplied. The known
-metadata and completed prompt length must agree after buffering. Completed
-prompt evidence also refuses contradictory credential fields in response,
-content or observed trailers. It ignores irrelevant bodies; for 200 this is
-header-only structural evidence, not full body/trailer or assertion
-qualification. At the injected callback/transport boundary, positively
-observed caller cancellation wins, then an owned request-wide deadline when
-started, even if another ordinary handler/body failure coincides. Otherwise
-ordinary injected failures and unrelated cancellation are fixed sanitized
-uncertainty, never a confirmed rejection or prompt; no underlying diagnostic
-or exception is exposed. Fatal process/runtime failures and deliberate local
-request guards are not converted into transport outcomes. It never returns a
-raw bearer value. The existing scalar header grammar is
-reused without changing that scalar value-returning path; the structural
-client additionally refuses a composite or malformed single bearer shape.
-A bodyless 204 with no new assertion is an existing-bearer-validation
-candidate in the pure classifier, not renewal; the interactive client does
-not perform bodyless validation. Unexpected or contradictory status/header
-combinations cannot yield success or a prompt. No assertion verification,
-credential storage, logging, session or token exchange is implemented by this
-source. The future supported registration must establish the existing
-nonredirecting, no-unsafe-retry, credential-safe pipeline in each client context;
-a non-forwarding fixture does not prove a real transport or browser registration.
+[IAppLoginClient](../Niobium.Channel.Identity/IAppLoginClient.cs) takes a
+complete interactive request. [AppLoginClient](../Niobium.Channel.Identity/AppLoginClient.cs)
+also requires a trusted assertion validator. In a server host with Platform
+Identity, select the app and origin from trusted registration. For one
+application, given immutable `IdentityAssertionOptions selected`, use the
+same [PrincipalParser](../Niobium.Platform.Identity/PrincipalParser.cs)
+that verifies assertions during exchange.
 
-The response contract separates outcome, HTTP status and the fixed requested
-method; it has no generic success flag equating delivery or bearer validation
-with sign-in. The structural source cannot supply an assertion response. It
-only reserves the existing `AccessTokenResponse` type for a future qualified
-interactive result; no actual assertion, session, exchange or renewal is
-implemented. Bodyless bearer validation is separate from `AppLoginRequest`.
+```csharp
+services.AddAppLoginClient((http, provider) => new AppLoginClient(
+    http, selected, provider.GetRequiredService<PrincipalParser>().ParseIdentityAssertionAsync));
+```
 
-The [fictional wire tests](../tests/Niobium.Platform.Tests/AppLoginWireContractTests.cs)
-compile the same internal source against the additive public types without new
-friend access. They check immutable snapshot ownership, canonical emission,
-exact strings/omission, both pair orders, unsupported shapes and response
-classification, and verify the unchanged legacy public interface signatures.
-Parser and encoder round trips, discarded document lifetime and complete
-malformed-input refusal are tested alongside the existing cases. The owning
-service must still own bounded HTTP parsing, policy and the actual HTTP surface.
-The signed 5.0.188 shared request API now permits separate owning bridge
-compilation; this is not native owning or consumer acceptance. The
-[non-forwarding typed-client fixtures](../tests/Niobium.Platform.Tests/AppLoginTypedClientTests.cs)
-cover the actual internal client against invented JSON shapes, fixed configured
-context, exact prompt and header outcomes, bound/deadline/cancellation, and
-unchanged legacy scalar header and request behavior. No old credential API,
-active registration, route, login behavior or deployment changes here. The
-new internal structural client remains held source, not a published qualified
-assertion transport. Full native verification, resolved consumer upgrade with
-the owning service and legacy-reader retirement remain separate acceptance
-gates.
+Use the normal Platform host service defaults, including the service discovery
+providers. A bare service collection with Platform HTTP defaults alone lacks
+those providers. Keep the selected Identity HTTPS origin fixed through the
+entire pipeline. Verify the effective destination in the consuming host.
+
+The factory receives the credential-specific client and resolving provider.
+Repeated registration keeps the first factory per collection. For per-operation
+selection use the public constructor with a credential-safe client and the
+applicable trusted registration. Keep scoped dependencies in the resolving
+scope. Never derive the origin, app, validator or key from a login entry,
+token or prompt. Both methods use only `POST /applications/{app:D}/auth`
+on the selected origin. The legacy endpoint setting is ignored.
+
+The explicit registration reuses the credential transport. It removes factory
+loggers and prevents automatic redirects, pooled cookies and POST retries on
+native clients. Browser hosts must configure Fetch with redirects blocked,
+credentials omitted and caching disabled. Check actual CORS and header
+visibility in the browser. Avoid the Platform API client with ambient
+credentials. A single deadline includes response reads and assertion
+validation. Caller cancellation takes precedence. An unconfirmed transport
+or unexpected validator failure produces a sanitized error. Do not repeat
+a credential POST automatically.
+
+| Operation and evidence | Result |
+| --- | --- |
+| Email delivery and exact `202` email prompt | `DeliveryAccepted` confirms acceptance only. Wait for receipt. |
+| Username and exact `403` authenticator prompt | `AuthenticatorPrompt` requests a fresh complete pair. A bare or unsupported 403 is a denial. |
+| Password, pair or email verification and empty `200` with one signed bearer | `InteractiveAssertionVerified` supplies a fresh `AccessTokenResponse` snapshot after verification. |
+| `ValidateBearerAsync(existingAssertion, cancellationToken)` and empty `204` with no assertion | `ExistingBearerValidated` records the service result only. It cannot provide a replacement token. |
+
+A positive response requires `Cache-Control: no-store`. Prompts require the
+exact bounded JSON method object (1,024 bytes maximum), one JSON media type,
+UTF-8 if specified, no content encoding, consistent lengths and no conflicting
+credential headers. A successful assertion or validation response must be
+empty after a bounded read. The client checks final header and trailer evidence
+before interpreting success. It distinguishes malformed, rejected, denied,
+throttled, unavailable and invalid protocol responses. Identity bounds JSON
+at 64 KiB. The client limits each bearer to 8,192 characters.
+
+The validator receives the registered app as a canonical GUID audience and
+must verify issuer, algorithm, signature, lifetime, exact audience, user and
+application. The authenticated identity must carry one nonempty subject and
+one matching app. A rejected assertion on a 200 is an invalid protocol response.
+Do not log, serialize or persist the bearer. Preserve the caller's separate
+transaction, account, authorization, session and exchange checks. The internal
+two-argument structural fixture and pure classifier expose candidate outcomes
+only. Neither can return a credential.
+
+#### Release and test boundaries
+
+[Invoicing at 6041b35](https://github.com/niobium-nz/Niobium.Invoicing/blob/6041b35a94384bb2188c74906f1fd3b59f67b300/src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs)
+selects a trusted application and origin, then hands an assertion to its
+resolver. Its Server declares Channel.Identity 5.0.164 and Platform.Identity
+5.0.178. The operations page also depends on a separate exchange. Preserve
+both handoffs. [Identity PR #62](https://github.com/niobium-nz/Niobium.Identity/pull/62)
+uses Channel.Identity 5.0.190 for its structural TestServer fixture. That
+version cannot provide the new verified result.
+
+The [wire](../tests/Niobium.Platform.Tests/AppLoginWireContractTests.cs) and
+[structural transport](../tests/Niobium.Platform.Tests/AppLoginTypedClientTests.cs)
+fixtures cover complete request validation, both pair orders, canonical
+encoding, malformed prompts, cancellation and existing scalar behavior.
+[Qualified login](../tests/Niobium.Platform.Tests/QualifiedAppLoginTests.cs)
+uses the framework issuer and parser with disposable test keys.
+[Transport tests](../tests/Niobium.Platform.Tests/AppLoginTransportTests.cs)
+exercise the configured native pipeline, response bounds, final trailers,
+cancellation and failure handling without sending a network request.
+
+`AddIdentity`, existing UI and commands, active routes and consumer package
+references remain unchanged. Require a published compatible package, resolved
+consumer graph, real host and browser checks, transaction and exchange tests
+and coordinated migration before switching callers or retiring legacy routes.
 
 ### Bounded credential responses
 

@@ -68,6 +68,41 @@ namespace Niobium.Channel.Identity
             return services;
         }
 
+        private sealed class AppLoginRegistration { }
+
+        /// <summary>Opt in to app login for a trusted registration and its assertion validator.
+        /// The factory receives the credential transport and the resolving service provider.</summary>
+        public static IServiceCollection AddAppLoginClient(this IServiceCollection services,
+            Func<HttpClient, IServiceProvider, AppLoginClient> createClient)
+        {
+            ArgumentNullException.ThrowIfNull(createClient);
+            if (!services.TryBeginModuleRegistration<AppLoginRegistration>())
+                return services;
+
+            IHttpClientBuilder client = services.AddHttpClient(nameof(AppLoginClient));
+            // Host defaults can include a general-purpose retry pipeline. Keep only the
+            // credential policy and prevent pooled handlers from carrying sign-in state.
+            client.ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
+            {
+                foreach (ResilienceHandler retry in handlers.OfType<ResilienceHandler>().ToArray())
+                    handlers.Remove(retry);
+            });
+            ConfigureCredentialTransport(client, testMode: false);
+            if (!OperatingSystem.IsBrowser())
+                client.ConfigurePrimaryHttpMessageHandler((handler, _) =>
+                {
+                    if (handler is SocketsHttpHandler sockets)
+                        sockets.UseCookies = false;
+                    else if (handler is HttpClientHandler http)
+                        http.UseCookies = false;
+                    else
+                        throw new InvalidOperationException("App login requires a cookie-free transport.");
+                });
+            client.AddTypedClient(createClient);
+            services.AddTransient<IAppLoginClient>(provider => provider.GetRequiredService<AppLoginClient>());
+            return services;
+        }
+
         private static void ConfigureCredentialTransport(IHttpClientBuilder client, bool testMode)
         {
             client.RemoveAllLoggers();

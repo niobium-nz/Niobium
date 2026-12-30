@@ -49,23 +49,19 @@ credential-safe `HttpClient` and an immutable
 access-token or resource-token endpoints. Resolve the origin from trusted
 registration, with no redirect, credential logging or unsafe POST retry.
 
-### Future app-scoped wire migration
+### Opt-in app login
 
-The [held typed wire preparation](../docs/rfc8693-exchange.md#held-app-scoped-typed-wire-preparation)
-records the owner-approved #45 wire shape and invented structural fixtures.
-Framework #65 published the additive immutable request and response contracts
-in the signed 5.0.188 release. The current registered legacy clients above
-remain unchanged. An internal, **unregistered** `AppLoginClient` now composes
-the existing selected app/origin and credential-safe client/deadline policy
-with the shared wire encoder and bounded structural outcomes. It refuses
-explicit alternate Host or credential headers, contradictory response metadata
-and unconfirmed transport results. Its tests use strict invented non-forwarding
-response handlers only. Delivery acceptance
-and an additional-method prompt are not sign-in; a 200 candidate never
-exposes an assertion value or establishes a session. No actual new client
-registration, route, provider request or credential verification is enabled.
-Adopt only with the owning server, qualified assertion boundary and coordinated
-consumers after their exact release and acceptance gates.
+[App login and verification](../docs/rfc8693-exchange.md#opt-in-app-login-and-assertion-verification)
+documents the coordinated Identity #45 migration. The existing `AddIdentity`
+clients remain active. `AddAppLoginClient` requires explicit selection of the
+registered app, trusted origin and assertion validator. Server hosts can pass
+`PrincipalParser.ParseIdentityAssertionAsync`. Interactive requests use a
+structured `logins` array. Email verification uses a six-digit string.
+Only `InteractiveAssertionVerified` provides an assertion to the existing
+consumer. `ValidateBearerAsync` sends a bodyless request and never renews
+the assertion. Preserve separate session, authorization and exchange checks.
+Adoption requires a compatible published package and coordinated server,
+consumer and browser verification.
 
 ### Shared authenticated Platform API transport
 

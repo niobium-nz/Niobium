@@ -16,12 +16,12 @@ public enum AppLoginOutcome
     Denied,
     Throttled,
     DependencyUnavailable,
+    InteractiveAssertionVerified,
+    ExistingBearerValidated,
 }
 
-/// <summary>Immutable result contract for a future explicitly configured app-login client.</summary>
-/// <remarks>The current additive source is structural only. An accepted delivery does not prove receipt or sign-in,
-/// and validation of an existing bearer assertion never renews it. An actual transport must separately qualify an
-/// interactive assertion before exposing the existing assertion response; the structural result cannot provide it.</remarks>
+/// <summary>An app-scoped response. Only a verified interactive assertion carries a credential.</summary>
+/// <remarks>Delivery and method prompts establish no session. Validation of an existing bearer never renews it.</remarks>
 public sealed class AppLoginResponse
 {
     public AppLoginOutcome Outcome { get; }
@@ -33,16 +33,24 @@ public sealed class AppLoginResponse
         _ => null,
     };
 
-    /// <summary>Reserved existing assertion-transport response; never supplied by the current structural contract.</summary>
-    public AccessTokenResponse? AssertionResponse { get; }
+    private readonly string? assertion;
 
-    private AppLoginResponse(AppLoginOutcome outcome, HttpStatusCode statusCode)
+    /// <summary>A fresh snapshot for the existing assertion consumer. Never log or serialize this credential.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AccessTokenResponse? AssertionResponse => assertion is null ? null : new() { StatusCode = StatusCode, Token = assertion };
+
+    private AppLoginResponse(AppLoginOutcome outcome, HttpStatusCode statusCode, string? assertion = null)
     {
+        this.assertion = assertion;
         Outcome = outcome;
         StatusCode = statusCode;
     }
 
-    // Reuse the one structural classifier. No current path accepts or attaches an assertion value.
+    internal static AppLoginResponse Invalid(HttpStatusCode status) => new(AppLoginOutcome.InvalidProtocolResponse, status);
+    internal static AppLoginResponse Verified(string assertion) => new(AppLoginOutcome.InteractiveAssertionVerified, HttpStatusCode.OK, assertion);
+    internal static AppLoginResponse Validated() => new(AppLoginOutcome.ExistingBearerValidated, HttpStatusCode.NoContent);
+
+    // Structural evidence alone never provides a token.
     internal static AppLoginResponse FromStructuralEvidence(AppLoginWireShape request, HttpStatusCode statusCode,
         AppLoginAssertionHeaderEvidence header, ReadOnlyMemory<byte> body) =>
         new(AppLoginWireResponse.Classify(request, statusCode, header, body), statusCode);

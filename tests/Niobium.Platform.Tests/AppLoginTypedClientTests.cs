@@ -65,7 +65,9 @@ public sealed class AppLoginTypedClientTests
     [TestMethod]
     public async Task ConfiguredAppAndAllFourShapesUseOneCanonicalJsonPostAndNoAssertionValue()
     {
-        Assert.IsFalse(HeldType.IsPublic);
+        Assert.IsTrue(HeldType.IsPublic);
+        Assert.IsNull(HeldType.GetConstructor([typeof(HttpClient), typeof(IdentityAssertionOptions)]));
+        Assert.AreEqual(3, HeldType.GetConstructors().Single().GetParameters().Length);
         Assert.IsTrue(typeof(IAppLoginClient).IsAssignableFrom(HeldType));
         AppLoginRequest[] shapes = [Delivery(), Verify(), Username(), Pair(false), Pair(true)];
         string emailDelivery = $"{{\"loginKind\":\"email\",\"identity\":\"{Email}\"}}";
