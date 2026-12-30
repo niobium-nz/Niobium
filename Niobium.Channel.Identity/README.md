@@ -54,7 +54,10 @@ registration, with no redirect, credential logging or unsafe POST retry.
 [App login and verification](../docs/rfc8693-exchange.md#opt-in-app-login-and-assertion-verification)
 documents the coordinated Identity #45 migration. The existing `AddIdentity`
 clients remain active. `AddAppLoginClient` requires explicit selection of the
-registered app, trusted origin and assertion validator. Server hosts can pass
+registered app, trusted origin and assertion validator. A host that selects
+among registered apps per request can instead apply
+`ConfigureAppLoginTransport()` to its dedicated HTTP client builder before
+constructing `AppLoginClient` for the selected app. Server hosts can pass
 `PrincipalParser.ParseIdentityAssertionAsync`. Interactive requests use a
 structured `logins` array. Email verification uses a six-digit string.
 Only `InteractiveAssertionVerified` provides an assertion to the existing

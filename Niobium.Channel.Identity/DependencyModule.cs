@@ -79,7 +79,20 @@ namespace Niobium.Channel.Identity
             if (!services.TryBeginModuleRegistration<AppLoginRegistration>())
                 return services;
 
-            IHttpClientBuilder client = services.AddHttpClient(nameof(AppLoginClient));
+            services.AddHttpClient(nameof(AppLoginClient))
+                .ConfigureAppLoginTransport()
+                .AddTypedClient(createClient);
+            services.AddTransient<IAppLoginClient>(provider => provider.GetRequiredService<AppLoginClient>());
+            return services;
+        }
+
+        /// <summary>Apply the same credential policy to a dedicated named or typed client
+        /// when the host selects the registered app separately for each request.</summary>
+        /// <remarks>Apply once, after selecting the primary handler. This configures transport
+        /// only. The host still supplies the trusted origin, application and assertion parser.</remarks>
+        public static IHttpClientBuilder ConfigureAppLoginTransport(this IHttpClientBuilder client)
+        {
+            ArgumentNullException.ThrowIfNull(client);
             // Host defaults can include a general-purpose retry pipeline. Keep only the
             // credential policy and prevent pooled handlers from carrying sign-in state.
             client.ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
@@ -98,9 +111,7 @@ namespace Niobium.Channel.Identity
                     else
                         throw new InvalidOperationException("App login requires a cookie-free transport.");
                 });
-            client.AddTypedClient(createClient);
-            services.AddTransient<IAppLoginClient>(provider => provider.GetRequiredService<AppLoginClient>());
-            return services;
+            return client;
         }
 
         private static void ConfigureCredentialTransport(IHttpClientBuilder client, bool testMode)
