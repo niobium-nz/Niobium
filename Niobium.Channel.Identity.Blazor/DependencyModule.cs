@@ -25,6 +25,7 @@ namespace Niobium.Channel.Identity.Blazor
                 {
                     request.SetBrowserRequestOption("redirect", "error");
                     request.SetBrowserRequestOption("cache", "no-store");
+                    request.SetBrowserRequestCredentials(BrowserRequestCredentials.Omit);
                 });
 
             services.AddChannelBlazor();

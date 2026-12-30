@@ -16,6 +16,14 @@ public sealed class QualifiedAppLoginTests
     private static AppLoginRequest VerifyEmail() =>
         AppLoginRequest.Create(AppLoginEntry.EmailVerification("fictional@example.invalid", "001234"));
 
+    private static IdentityServiceOptions BrowserOptions() => new()
+    {
+        App = App, IDTokenIssuer = Origin, IDTokenAudience = App.ToString("D"),
+        IDTokenHost = Origin, IDTokenEndpoint = "/legacy-only",
+        AccessTokenHost = "https://service.example.invalid", AccessTokenEndpoint = "/token",
+        ResourceTokenHost = "https://service.example.invalid", ResourceTokenEndpoint = "/rsas",
+    };
+
     // Use the framework's real assertion issuer and validator with disposable test keys.
     private static ServiceProvider Issuer(string? mismatch = null)
     {
@@ -37,6 +45,7 @@ public sealed class QualifiedAppLoginTests
     private sealed class IdentityEndpoint(string assertion, bool password = false) : HttpMessageHandler
     {
         public int Calls { get; private set; }
+        public Func<HttpResponseMessage>? ValidationReply { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -65,10 +74,102 @@ public sealed class QualifiedAppLoginTests
                     !request.Headers.NonValidated.TryGetValues("Authorization", out var values) ||
                     values.Count != 1 || values.First() != $"Bearer {assertion}")
                     return new(HttpStatusCode.BadRequest);
+                if (ValidationReply != null)
+                    return ValidationReply();
                 response = new(HttpStatusCode.NoContent);
             }
             response.Headers.CacheControl = new() { NoStore = true };
             return response;
+        }
+    }
+
+    [TestMethod]
+    public async Task Browser_validates_the_original_assertion_with_the_same_registered_app()
+    {
+        using ServiceProvider issuer = Issuer();
+        string assertion = await issuer.GetRequiredService<PlatformIdentity.ITokenBuilder>()
+            .BuildAsync(App, Guid.NewGuid().ToKey(), audience: App.ToString("D"));
+        using IdentityEndpoint endpoint = new(assertion);
+        using HttpClient http = new(endpoint);
+        IdentityServiceOptions options = BrowserOptions();
+        AppLoginClient client = AppLoginClient.CreateWithBearerValidation(http, options);
+        options.App = Guid.NewGuid();
+        options.IDTokenAudience = options.App.ToString("D");
+        options.IDTokenHost = options.IDTokenIssuer = "https://other.example.invalid";
+
+        AppLoginResponse result = await client.AuthenticateAsync(VerifyEmail());
+        Assert.AreEqual(2, endpoint.Calls);
+        Assert.AreEqual(AppLoginOutcome.InteractiveAssertionVerified, result.Outcome);
+        Assert.AreEqual(HttpStatusCode.OK, result.StatusCode);
+        Assert.IsTrue(string.Equals(assertion, result.AssertionResponse?.Token, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [DataRow("rejected")]
+    [DataRow("cacheable")]
+    [DataRow("body")]
+    [DataRow("replacement")]
+    public async Task Browser_requires_a_complete_tokenless_validation_before_releasing_the_original(string defect)
+    {
+        using ServiceProvider issuer = Issuer();
+        string assertion = await issuer.GetRequiredService<PlatformIdentity.ITokenBuilder>()
+            .BuildAsync(App, Guid.NewGuid().ToKey(), audience: App.ToString("D"));
+        using IdentityEndpoint endpoint = new(assertion)
+        {
+            ValidationReply = () =>
+            {
+                HttpResponseMessage response = new(defect == "rejected" ? HttpStatusCode.Unauthorized : HttpStatusCode.NoContent);
+                response.Headers.CacheControl = new() { NoStore = defect != "cacheable" };
+                if (defect == "body")
+                    response.Content = new StringContent("unexpected");
+                if (defect == "replacement")
+                    response.Headers.TryAddWithoutValidation("Authorization", "Bearer replacement");
+                return response;
+            }
+        };
+        using HttpClient http = new(endpoint);
+        AppLoginClient client = AppLoginClient.CreateWithBearerValidation(http, BrowserOptions());
+
+        AppLoginResponse result = await client.AuthenticateAsync(VerifyEmail());
+        Assert.AreEqual(2, endpoint.Calls);
+        Assert.AreEqual(AppLoginOutcome.InvalidProtocolResponse, result.Outcome);
+        Assert.IsNull(result.AssertionResponse);
+    }
+
+    [TestMethod]
+    public async Task Interrupted_browser_validation_never_repeats_the_credential_and_preserves_caller_cancellation()
+    {
+        using ServiceProvider issuer = Issuer();
+        string assertion = await issuer.GetRequiredService<PlatformIdentity.ITokenBuilder>()
+            .BuildAsync(App, Guid.NewGuid().ToKey(), audience: App.ToString("D"));
+        foreach (bool cancel in new[] { false, true })
+        {
+            using CancellationTokenSource caller = new();
+            using IdentityEndpoint endpoint = new(assertion)
+            {
+                ValidationReply = () =>
+                {
+                    if (cancel)
+                        caller.Cancel();
+                    throw new HttpRequestException("unconfirmed fixture response");
+                }
+            };
+            using HttpClient http = new(endpoint);
+            AppLoginClient client = AppLoginClient.CreateWithBearerValidation(http, BrowserOptions());
+            if (cancel)
+            {
+                OperationCanceledException stopped = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+                    () => client.AuthenticateAsync(VerifyEmail(), caller.Token));
+                Assert.AreEqual(caller.Token, stopped.CancellationToken);
+            }
+            else
+            {
+                InvalidDataException error = await Assert.ThrowsExactlyAsync<InvalidDataException>(
+                    () => client.AuthenticateAsync(VerifyEmail(), caller.Token));
+                Assert.IsNull(error.InnerException);
+                Assert.IsFalse(error.Message.Contains("fixture", StringComparison.Ordinal));
+            }
+            Assert.AreEqual(2, endpoint.Calls);
         }
     }
 
@@ -138,5 +239,17 @@ public sealed class QualifiedAppLoginTests
         Assert.AreEqual(AppLoginOutcome.InvalidProtocolResponse, result.Outcome);
         Assert.IsNull(result.AssertionResponse);
         Assert.IsNull(result.RequestedMethod);
+
+        // Signature validation belongs to Identity. Even a positive 204 cannot
+        // override the browser's independent issuer, audience and subject checks.
+        if (mismatch != "signature")
+        {
+            using IdentityEndpoint remote = new(assertion);
+            using HttpClient browser = new(remote);
+            AppLoginClient registered = AppLoginClient.CreateWithBearerValidation(browser, BrowserOptions());
+            AppLoginResponse rejected = await registered.AuthenticateAsync(VerifyEmail());
+            Assert.AreEqual(AppLoginOutcome.InvalidProtocolResponse, rejected.Outcome);
+            Assert.IsNull(rejected.AssertionResponse);
+        }
     }
 }

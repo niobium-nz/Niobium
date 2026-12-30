@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Niobium.Identity;
 using static Niobium.Channel.Identity.IdentityCredentialTransport;
 
@@ -17,15 +19,48 @@ public sealed class AppLoginClient : IAppLoginClient
     private readonly HttpClient httpClient;
     private readonly IdentityAssertionOptions configured;
     private readonly Uri endpoint;
-    private readonly Func<string, string, CancellationToken, Task<ClaimsPrincipal>>? validateAssertion;
+    private readonly Func<string, CancellationToken, Task<bool>>? validateAssertion;
 
     public AppLoginClient(HttpClient httpClient, IdentityAssertionOptions options,
         Func<string, string, CancellationToken, Task<ClaimsPrincipal>> validateAssertion)
         : this(httpClient, options)
     {
-        this.validateAssertion = validateAssertion ?? throw new ArgumentNullException(nameof(validateAssertion));
+        ArgumentNullException.ThrowIfNull(validateAssertion);
+        RequireAppEndpoint();
+        this.validateAssertion = async (value, token) =>
+        {
+            ClaimsPrincipal principal = await validateAssertion(value, configured.App.ToString("D"), token).WaitAsync(token);
+            return principal?.Identities.Take(2).ToArray() is [{ IsAuthenticated: true } identity] && HasAppSubject(identity);
+        };
+    }
+
+    /// <summary>For a host without a local assertion validator, ask the configured Identity
+    /// service to validate the original assertion before releasing it to the caller.</summary>
+    /// <remarks>The bodyless validation request shares the original deadline. It neither
+    /// renews the assertion nor replaces the consuming service's independent exchange.</remarks>
+    public static AppLoginClient CreateWithBearerValidation(HttpClient httpClient, IdentityServiceOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(options.IDTokenIssuer) || options.IDTokenAudience != options.App.ToString("D"))
+            throw new ArgumentException("Select a trusted issuer and the exact registered application audience.", nameof(options));
+        return new AppLoginClient(httpClient, IdentityAssertionOptions.From(options), options.IDTokenIssuer);
+    }
+
+    private AppLoginClient(HttpClient httpClient, IdentityAssertionOptions options, string issuer)
+        : this(httpClient, options)
+    {
+        RequireAppEndpoint();
+        validateAssertion = async (value, token) =>
+        {
+            AppLoginResponse validation = await ValidateBearerAsync(value, token);
+            return validation.Outcome == AppLoginOutcome.ExistingBearerValidated && MatchesRegistration(value, issuer);
+        };
+    }
+
+    private void RequireAppEndpoint()
+    {
         if (endpoint.AbsolutePath != $"/applications/{configured.App:D}/auth")
-            throw new ArgumentException("Select an Identity origin without a path.", nameof(options));
+            throw new ArgumentException("Select an Identity origin without a path.", "options");
     }
 
     // The internal structural fixture never releases an assertion.
@@ -145,8 +180,8 @@ public sealed class AppLoginClient : IAppLoginClient
         token.ThrowIfCancellationRequested();
         try
         {
-            ClaimsPrincipal principal = await validateAssertion(candidate, configured.App.ToString("D"), token).WaitAsync(token);
-            return IsAppPrincipal(principal) ? AppLoginResponse.Verified(candidate) : AppLoginResponse.Invalid(status);
+            bool verified = await validateAssertion(candidate, token);
+            return verified ? AppLoginResponse.Verified(candidate) : AppLoginResponse.Invalid(status);
         }
         catch (Niobium.ApplicationException error) when (error.ErrorCode == InternalError.AuthenticationRequired)
         {
@@ -155,10 +190,25 @@ public sealed class AppLoginClient : IAppLoginClient
         }
     }
 
-    private bool IsAppPrincipal(ClaimsPrincipal? principal)
+    // Only inspect a token after the same app has validated its signature, lifetime
+    // and active subject. The client also checks its own pinned registration.
+    private bool MatchesRegistration(string value, string issuer)
     {
-        if (principal?.Identities.Take(2).ToArray() is not [{ IsAuthenticated: true } identity])
+        try
+        {
+            JsonWebToken assertion = new(value);
+            return assertion.IsSigned && assertion.Alg == SecurityAlgorithms.RsaSha256 &&
+                assertion.Issuer == issuer && assertion.Audiences.SequenceEqual([configured.App.ToString("D")], StringComparer.Ordinal) &&
+                HasAppSubject(new ClaimsIdentity(assertion.Claims));
+        }
+        catch (Exception error) when (IsOrdinaryInjectedFailure(error))
+        {
             return false;
+        }
+    }
+
+    private bool HasAppSubject(ClaimsIdentity identity)
+    {
         Claim[] subjects = identity.FindAll(ClaimTypes.Sid).Take(2).ToArray();
         Claim[] apps = identity.FindAll(ClaimTypes.GroupSid).Take(2).ToArray();
         return subjects.Length == 1 && Guid.TryParse(subjects[0].Value, out Guid user) && user != Guid.Empty &&

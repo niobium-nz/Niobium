@@ -58,7 +58,10 @@ registered app, trusted origin and assertion validator. A host that selects
 among registered apps per request can instead apply
 `ConfigureAppLoginTransport()` to its dedicated HTTP client builder before
 constructing `AppLoginClient` for the selected app. Server hosts can pass
-`PrincipalParser.ParseIdentityAssertionAsync`. Interactive requests use a
+`PrincipalParser.ParseIdentityAssertionAsync`. Hosts without a local
+verifier can use `AppLoginClient.CreateWithBearerValidation` to ask the
+same registered Identity app to validate the original assertion under
+the same request deadline. Interactive requests use a
 structured `logins` array. Email verification uses a six-digit string.
 Only `InteractiveAssertionVerified` provides an assertion to the existing
 consumer. `ValidateBearerAsync` sends a bodyless request and never renews

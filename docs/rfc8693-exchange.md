@@ -310,6 +310,30 @@ providers. A bare service collection with Platform HTTP defaults alone lacks
 those providers. Keep the selected Identity HTTPS origin fixed through the
 entire pipeline. Verify the effective destination in the consuming host.
 
+A browser host without an assertion signing key can delegate verification
+to the same trusted Identity app. Set the app, exact audience (the app's
+canonical GUID), issuer and HTTPS Identity origin in the existing
+`AddIdentityBlazor` registration. Select this verifier explicitly.
+
+```csharp
+services.AddAppLoginClient((http, provider) => AppLoginClient.CreateWithBearerValidation(
+    http, provider.GetRequiredService<IOptions<IdentityServiceOptions>>().Value));
+```
+
+After a valid interactive response, this makes one additional, bodyless
+bearer POST to the same app within the original deadline. Identity checks
+the signature, issuer, lifetime, audience, subject and active account. The
+client requires an empty no-store 204 without a token and checks the original
+assertion against its registered issuer, algorithm, app and subject. Reading
+the claims alone never establishes trust. Only the original verified assertion
+can proceed to the consumer's separate token exchange. On failure, discard
+the candidate. Never replay delivery or verification to recover a response.
+
+In a browser, allow the matching origin, JSON content type and Authorization
+header on preflight. Expose Authorization on the assertion response. Test both
+a failed validation with no exchange and a successful validation followed by
+the existing registration and exchange workflow.
+
 The factory receives the credential-specific client and resolving provider.
 Repeated registration keeps the first factory per collection. For per-operation
 selection use the public constructor with a credential-safe client and the
@@ -386,7 +410,8 @@ The [wire](../tests/Niobium.Platform.Tests/AppLoginWireContractTests.cs) and
 fixtures cover complete request validation, both pair orders, canonical
 encoding, malformed prompts, cancellation and existing scalar behavior.
 [Qualified login](../tests/Niobium.Platform.Tests/QualifiedAppLoginTests.cs)
-uses the framework issuer and parser with disposable test keys.
+uses the framework issuer and parser with disposable test keys. It also checks
+remote verification, mismatched claims and the absence of automatic retries.
 [Transport tests](../tests/Niobium.Platform.Tests/AppLoginTransportTests.cs)
 exercise the configured native pipeline, response bounds, final trailers,
 cancellation and failure handling without sending a network request.
