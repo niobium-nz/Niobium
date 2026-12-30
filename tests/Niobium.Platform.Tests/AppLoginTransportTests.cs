@@ -207,6 +207,38 @@ public sealed class AppLoginTransportTests
     }
 
     [TestMethod]
+    public async Task Per_request_app_selection_reuses_the_credential_policy_on_the_existing_client()
+    {
+        IServiceCollection services = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null).Services;
+        services.AddServiceDiscovery();
+        services.AddPlatform();
+        const string name = "registered-apps";
+        using Fixture fixture = new(() => Reply(HttpStatusCode.TooManyRequests));
+        services.AddHttpClient(name, http => http.BaseAddress = new Uri(Origin))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { MaxResponseHeadersLength = 16 })
+            .ConfigureAppLoginTransport()
+            .AddHttpMessageHandler(() => fixture);
+        await using ServiceProvider host = services.BuildServiceProvider();
+        Assert.IsNull(host.GetService<IAppLoginClient>());
+        using HttpClient http = host.GetRequiredService<IHttpClientFactory>().CreateClient(name);
+        Assert.AreEqual(new Uri(Origin), http.BaseAddress);
+        foreach (Guid app in new[] { App.App, Guid.NewGuid() })
+        {
+            AppLoginClient client = new(http, App with { App = app }, UnexpectedParser);
+            AppLoginResponse result = await client.AuthenticateAsync(Delivery);
+            Assert.AreEqual(AppLoginOutcome.Throttled, result.Outcome);
+        }
+        Assert.AreEqual(2, fixture.Calls);
+        HttpMessageHandler handler = host.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(name);
+        while (handler is DelegatingHandler wrapper)
+        {
+            Assert.IsFalse(wrapper.GetType().Name.Contains("Logging", StringComparison.Ordinal));
+            handler = wrapper.InnerHandler!;
+        }
+        Assert.IsTrue(handler is SocketsHttpHandler { MaxResponseHeadersLength: 16, AllowAutoRedirect: false, UseCookies: false });
+    }
+
+    [TestMethod]
     public async Task ExplicitRegistrationIsPerHostAndUsesTheCredentialPipeline()
     {
         ServiceCollection original = new();
