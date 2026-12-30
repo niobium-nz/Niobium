@@ -1,14 +1,21 @@
 ﻿@using Niobium.Channel.Identity
-@inject EmailLoginViewModel ViewModel
+@using Niobium.Identity
+@implements IDisposable
+@inject Lazy<EmailLoginViewModel> LegacyModel
+@inject Lazy<IAppLoginClient> AppClient
+@inject Lazy<IVerifiedIdentityAuthenticator> Authenticator
+@inject ILoadingStateService Loading
+@inject INavigator Navigator
 
 <div class="wrapper-container">
     <div class="login-container">
         <div id="login-form">
             <h2>Login</h2>
-            <div id="login-form">
+            <div>
                 <div class="form-group">
                     <label for="email">Email address</label>
-                    <input type="email" class="form-control" id="email" aria-describedby="emailHelp" placeholder="Enter email" disabled="@IsStep2" @bind="ViewModel.UserInput.Username">
+                    <input type="email" class="form-control" id="email" aria-describedby="emailHelp" placeholder="Enter email"
+                           disabled="@(IsStep2 || IsBusy)" @bind:get="ViewModel.UserInput.Username" @bind:set="SetEmail" />
                     <small id="emailHelp" class="form-text text-muted" hidden="@IsStep1">We'll never share your email with anyone else.</small>
 
                     @if (ViewModel.UserInputValidation.ContainsKey(nameof(ViewModel.UserInput.Username)))
@@ -17,29 +24,48 @@
                     }
                 </div>
 
-                <div id="password-field" class="form-group" hidden="@IsStep1" style="display: flex;">
-                    <div>
-                        <p class="password-description">We've sent an email to your email address. Please check your inbox for a 6 digit numeric one-time password.</p>
-                    </div>
-                    <div id="otp-inputs">
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="a" @onfocus="OnPasswordFirstDigitFocused" />
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="b" />
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="c" />
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="d" />
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="e" />
-                        <input type="text" maxlength="1" class="form-control otp-input" @bind="f" @bind:after="OnPasswordLastDigitInput" />
-                    </div>
-                    @if (ViewModel.IsFailed || ViewModel.UserInputValidation.ContainsKey(nameof(ViewModel.UserInput.Password)))
+                @if (UseAppLogin)
+                {
+                    @if (IsStep2)
                     {
-                        <div id="otp-error" class="text-danger">Please check and enter the correct one-time password</div>
+                        <div class="form-group">
+                            <label for="login-otp-input">Six-digit code from your email</label>
+                            <input id="login-otp-input" type="text" class="form-control" autocomplete="one-time-code"
+                                   inputmode="numeric" maxlength="6" disabled="@IsBusy" @bind="code" @bind:event="oninput" />
+                            <label><input id="login-remember" type="checkbox" disabled="@IsBusy" @bind="ViewModel.UserInput.IsRemember" /> Remember me</label>
+                        </div>
                     }
-                </div>
-                <input id="login-otp-input" type="text" style="display: none;" @bind="ViewModel.UserInput.Password" />
-                <button class="btn btn-primary" disabled="@ViewModel.IsBusy" hidden="@IsStep1" @onclick="OnLogin">Login</button>
-                <div id="go-back" class="back-btn" hidden="@IsStep1" @onclick="GoBack"><i class="fa-solid fa-arrow-left"></i></div>
-                <button id="login-next" class="btn btn-primary" @onclick="OnLogin" hidden="@IsStep2" disabled="@ViewModel.IsBusy">Next</button>
+                    @if (error is not null)
+                    {
+                        <div id="login-error" role="alert" class="text-danger">@error</div>
+                    }
+                }
+                else
+                {
+                    <div id="password-field" class="form-group" hidden="@IsStep1" style="display: flex;">
+                        <div>
+                            <p class="password-description">We've sent an email to your email address. Please check your inbox for a 6 digit numeric one-time password.</p>
+                        </div>
+                        <div id="otp-inputs">
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="a" @onfocus="OnPasswordFirstDigitFocused" />
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="b" />
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="c" />
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="d" />
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="e" />
+                            <input type="text" maxlength="1" class="form-control otp-input" @bind="f" @bind:after="OnPasswordLastDigitInput" />
+                        </div>
+                        @if (ViewModel.IsFailed || ViewModel.UserInputValidation.ContainsKey(nameof(ViewModel.UserInput.Password)))
+                        {
+                            <div id="otp-error" class="text-danger">Please check and enter the correct one-time password</div>
+                        }
+                    </div>
+                    <input id="login-otp-input" type="text" style="display: none;" @bind="ViewModel.UserInput.Password" />
+                }
+                <button id="login-verify" class="btn btn-primary" disabled="@IsBusy" hidden="@IsStep1" @onclick="OnVerify">Login</button>
+                <button id="go-back" type="button" class="back-btn" hidden="@IsStep1" disabled="@IsBusy" @onclick="GoBack" aria-label="Change email address"><i class="fa-solid fa-arrow-left"></i></button>
+                <button id="login-next" class="btn btn-primary" @onclick="OnRequest" hidden="@IsStep2" disabled="@IsBusy">Next</button>
 
-                @if (ViewModel.IsBusy)
+                @if (IsBusy)
                 {
                     <div id="loading" class="loading"><i class="fa-solid fa-spinner fa-spin"></i></div>
                 }
@@ -48,26 +74,55 @@
     </div>
 </div>
 
-<script>
-    let otpInputs = Array.from(document.getElementsByClassName('otp-input'));
-    otpInputs.forEach((input, index) => {
-        input.addEventListener('keyup', (e) => {
-            if (e.key >= 0 && e.key <= 9) {
-                if (index < otpInputs.length - 1) {
-                    otpInputs[index + 1].focus();
-                } else {
-                    otpInputs[index].blur();
+@if (!UseAppLogin)
+{
+    <script>
+        let otpInputs = Array.from(document.getElementsByClassName('otp-input'));
+        otpInputs.forEach((input, index) => {
+            input.addEventListener('keyup', (e) => {
+                if (e.key >= 0 && e.key <= 9) {
+                    if (index < otpInputs.length - 1) {
+                        otpInputs[index + 1].focus();
+                    } else {
+                        otpInputs[index].blur();
+                    }
+                } else if (e.key === 'Backspace') {
+                    if (index > 0) {
+                        otpInputs[index - 1].focus();
+                    }
                 }
-            } else if (e.key === 'Backspace') {
-                if (index > 0) {
-                    otpInputs[index - 1].focus();
-                }
-            }
+            });
         });
-    });
-</script>
+    </script>
+}
 
 @code {
+    /// <summary>Choose the registered app client when creating this component. Defaults to the legacy protocol.</summary>
+    [Parameter] public bool UseAppLogin { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private EmailLoginViewModel ViewModel = default!;
+    private AppEmailLoginCommand? appCommand;
+    private string code = string.Empty;
+    private string? error;
+
+    protected override void OnInitialized()
+    {
+        if (UseAppLogin)
+        {
+            appCommand = new(AppClient.Value, Authenticator.Value, Navigator, lifetime.Token);
+            ViewModel = new EmailLoginViewModel(Loading, appCommand);
+        }
+        else
+            ViewModel = LegacyModel.Value;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (UseAppLogin != (appCommand is not null))
+            throw new InvalidOperationException("Recreate the login component to change protocols.");
+    }
+
     private string a = string.Empty;
     private string b = string.Empty;
     private string c = string.Empty;
@@ -75,13 +130,61 @@
     private string e = string.Empty;
     private string f = string.Empty;
 
+    // A canceled request may still be unwinding when a different form renders.
+    private bool submitting;
+    private bool IsBusy => appCommand is null ? ViewModel.IsBusy : submitting;
     private bool IsStep1 => !ViewModel.IsChallenged;
     private bool IsStep2 => ViewModel.IsChallenged;
 
+    private void SetEmail(string? email)
+    {
+        if (IsStep1 && !IsBusy)
+            ViewModel.UserInput.Username = email;
+    }
+
+    private Task OnRequest() => IsStep1 ? OnLogin() : Task.CompletedTask;
+    private Task OnVerify() => IsStep2 ? OnLogin() : Task.CompletedTask;
+
     private async Task OnLogin()
     {
-        ViewModel.UserInput.Password = $"{a.Trim()}{b.Trim()}{c.Trim()}{d.Trim()}{e.Trim()}{f.Trim()}";
-        await ViewModel.OnLogin();
+        if (IsBusy || lifetime.IsCancellationRequested) return;
+        if (appCommand is null)
+        {
+            ViewModel.UserInput.Password = $"{a.Trim()}{b.Trim()}{c.Trim()}{d.Trim()}{e.Trim()}{f.Trim()}";
+            await ViewModel.OnLogin();
+            return;
+        }
+
+        bool verifying = IsStep2;
+        error = null;
+        if (verifying && (code.Length != 6 || !code.All(char.IsAsciiDigit)))
+        {
+            error = "Enter the six-digit code.";
+            return;
+        }
+
+        appCommand.Remember = ViewModel.UserInput.IsRemember;
+        ViewModel.UserInput.Password = verifying ? code : null;
+        code = string.Empty;
+        submitting = true;
+        try
+        {
+            await ViewModel.OnLogin();
+            if (ViewModel.IsFailed)
+                error = verifying ? "Sign-in failed. Check the code or request a new one." : "Unable to request a code. Try again later.";
+            else if (verifying)
+                ViewModel.UserInput.IsRemember = false;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+        {
+            error = "Sign-in could not be confirmed. Try again later.";
+        }
+        finally
+        {
+            submitting = false;
+            ViewModel.UserInput.Password = null;
+        }
     }
 
     private async Task OnPasswordLastDigitInput()
@@ -93,13 +196,27 @@
             && int.TryParse(e, out _)
             && int.TryParse(f, out _))
         {
-            await OnLogin();
+            await OnVerify();
         }
     }
 
     private void GoBack()
     {
+        if (IsBusy) return;
+        error = null;
+        code = a = b = c = d = e = f = string.Empty;
+        ViewModel.UserInput.Password = null;
+        ViewModel.UserInput.IsRemember = false;
         ViewModel.Reset();
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        code = string.Empty;
+        if (ViewModel is not null)
+            ViewModel.UserInput.Password = null;
     }
 
     private void OnPasswordFirstDigitFocused()

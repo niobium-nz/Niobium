@@ -64,7 +64,11 @@ same registered Identity app to validate the original assertion under
 the same request deadline. Interactive requests use a
 structured `logins` array. Email verification uses a six-digit string.
 Only `InteractiveAssertionVerified` provides an assertion to the existing
-consumer. `ValidateBearerAsync` sends a bodyless request and never renews
+consumer. On a single `DefaultAuthenticator` instance, session writes
+are serialized. A replacement login or logout supersedes outstanding work
+from the prior account. Cancellation before the final authentication
+notification clears partial session state. The notification can close a successful login form
+without revoking its session. `ValidateBearerAsync` sends a bodyless request and never renews
 the assertion. Preserve separate session, authorization and exchange checks.
 Adoption requires a compatible published package and coordinated server,
 consumer and browser verification.

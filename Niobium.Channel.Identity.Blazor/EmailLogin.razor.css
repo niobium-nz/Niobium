@@ -73,6 +73,8 @@ h2 {
 }
 
 .back-btn {
+    border: 0;
+    background: transparent;
     color: #E0E0E0;
     font-size: 24px;
     position: absolute;
