@@ -502,6 +502,92 @@ namespace Niobium.Platform.Tests
         }
 
         [TestMethod]
+        public async Task Delayed_renewal_storage_cannot_mix_credentials_when_reopening_a_replacement()
+        {
+            string oldGrant = Token(Guid.NewGuid());
+            string newGrant = Token(Guid.NewGuid());
+            BrowserCache storage = new() { IDToken = oldGrant };
+            int exchanges = 0;
+            using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new TokenExchangeResponse
+                {
+                    AccessToken = ++exchanges == 1 ? oldGrant : newGrant,
+                    IssuedTokenType = TokenExchangeProtocol.AccessTokenType,
+                    TokenType = "Bearer", ExpiresIn = 300
+                })
+            }));
+            using HttpClient http = new(handler);
+            var options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            await using LocalAuthenticator authenticator = new(options, service, storage) { PauseOnRead = true };
+            var status = authenticator.GetAuthenticateStatus();
+            await authenticator.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var replacement = authenticator.CompleteLoginAsync(newGrant, remember: true);
+            authenticator.Release.TrySetResult();
+            Assert.IsFalse(await status.WaitAsync(TimeSpan.FromSeconds(5)));
+            var login = await replacement.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsTrue(login.IsSuccess);
+            Assert.IsTrue(authenticator.AccessToken?.EncodedToken == newGrant);
+            Assert.IsTrue(storage.IDToken == newGrant);
+            await using LocalAuthenticator reopened = new(options, service, storage);
+            Assert.IsTrue(await reopened.GetAuthenticateStatus());
+            Assert.IsTrue(reopened.IDToken?.EncodedToken == newGrant);
+            Assert.IsTrue(reopened.AccessToken?.EncodedToken == newGrant);
+            Assert.AreEqual(2, exchanges);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Resource_reply_from_a_previous_account_cannot_change_the_replacement(bool denied)
+        {
+            string previous = Token(Guid.NewGuid());
+            string next = Token(Guid.NewGuid());
+            BrowserCache storage = new() { IDToken = previous, AccessToken = previous };
+            TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using Handler handler = new(async request =>
+            {
+                if (request.RequestUri?.AbsolutePath == "/token")
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new TokenExchangeResponse
+                        {
+                            AccessToken = next, IssuedTokenType = TokenExchangeProtocol.AccessTokenType,
+                            TokenType = "Bearer", ExpiresIn = 300
+                        })
+                    };
+
+                started.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (denied)
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new StorageSignature
+                    {
+                        Signature = "prior", Control = new StorageControl(1, "Invoice"),
+                        Expiry = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds()
+                    }),
+                };
+            });
+            using HttpClient http = new(handler);
+            var options = Options.Create(Config());
+            IdentityService service = new(http, options, NullLogger<IdentityService>.Instance);
+            await using LocalAuthenticator authenticator = new(options, service, storage);
+            var old = authenticator.RetrieveResourceTokenAsync(ResourceType.AzureStorageTable, "Invoice", "owner", null);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var login = await authenticator.CompleteLoginAsync(next, remember: true);
+            Assert.IsTrue(login.IsSuccess);
+            release.SetResult();
+            await Assert.ThrowsAsync<Niobium.ApplicationException>(() => old);
+            Assert.IsTrue(await authenticator.GetAuthenticateStatus());
+            Assert.IsTrue(storage.IDToken == next && storage.AccessToken == next);
+            Assert.AreEqual(0, storage.ResourceTokens.Count);
+        }
+
+        [TestMethod]
         public async Task Complete_login_reports_normalized_unauthorized_to_the_consumer()
         {
             using Handler handler = new(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
@@ -855,7 +941,21 @@ namespace Niobium.Platform.Tests
             public string? StoredToken => storage.AccessToken;
             protected override Task<string?> GetSavedIDTokenAsync() => Task.FromResult(storage.IDToken);
             protected override Task SaveIDTokenAsync(string? token) { storage.IDToken = token; return Task.CompletedTask; }
-            protected override Task<string?> GetSavedAccessTokenAsync() => Task.FromResult(storage.AccessToken);
+            internal bool PauseOnRead { get; set; }
+            internal TaskCompletionSource Paused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override async Task<string?> GetSavedAccessTokenAsync()
+            {
+                var value = storage.AccessToken;
+                if (PauseOnRead && AccessToken != null)
+                {
+                    PauseOnRead = false;
+                    Paused.TrySetResult();
+                    await Release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                return value;
+            }
             protected override Task SaveAccessTokenAsync(string? token) { storage.AccessToken = token; return Task.CompletedTask; }
             protected override Task<IDictionary<string, StorageSignature>> GetSavedResourceTokensAsync()
                 => Task.FromResult<IDictionary<string, StorageSignature>>(new Dictionary<string, StorageSignature>(storage.ResourceTokens));

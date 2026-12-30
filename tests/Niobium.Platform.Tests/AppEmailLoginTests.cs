@@ -271,6 +271,30 @@ public sealed class AppEmailLoginTests
         Assert.IsNull(host.Destination);
     }
 
+    [TestMethod]
+    [DataRow("before")]
+    [DataRow("idToken")]
+    [DataRow("accessToken")]
+    public async Task Explicit_logout_supersedes_a_pending_session_write(string pauseAt)
+    {
+        await using var host = await Host.CreateAsync();
+        await using var page = new Page(host.Services);
+        await page.StartAsync();
+        await page.RequestAsync();
+        await page.InputAsync("login-remember", true);
+        host.Storage.PauseAt = pauseAt;
+        var pending = page.VerifyAsync();
+        await host.Storage.Paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var logout = host.Session.LogoutAsync();
+        host.Storage.Release.TrySetResult();
+        await Task.WhenAll(logout, pending).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsNull(host.Session.IDToken);
+        Assert.IsNull(host.Session.AccessToken);
+        Assert.IsFalse(await host.Session.GetAuthenticateStatus());
+        Assert.IsFalse(host.Saved);
+        Assert.IsNull(host.Destination);
+    }
+
     // Exercise the component's bound events through the built-in renderer.
 #pragma warning disable BL0006 // Render-tree inspection is confined to this test renderer.
     private sealed class Page(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)

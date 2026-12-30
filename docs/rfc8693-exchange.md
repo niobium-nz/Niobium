@@ -354,15 +354,18 @@ identifier or pending login is stored. Changing the address clears the code
 and the remember choice. Each form tracks its own pending request. A refused
 or interrupted operation never selects a legacy route or automatically resends.
 
-Leaving the page cancels pending work. `DefaultAuthenticator` serializes
-verified completions on the same instance. If cancellation interrupts session
-setup, cleanup clears partial grants before another verified login can save a
-session. While storage writes are pending, the same authenticator exposes
-no candidate tokens or claims. A state query cannot start a renewal for
-that candidate. Responses to a renewal from a previous session cannot
-restore its bearer after logout. The final authentication notification is
-the commit point. A page closed by it keeps its successful session. A client cancellation
-cannot recall an email or undo a credential the server already accepted.
+Leaving the page cancels pending work. On one `DefaultAuthenticator`
+instance, logout or a replacement login supersedes earlier requests.
+The authenticator serializes writes to the session store. Network calls
+and authentication notifications run outside that lock. Readers cannot
+use pending tokens to get claims or start a renewal. Late renewal and
+resource replies from an earlier account cannot replace the current grants.
+The session version is local to the authenticator. It provides no coordination
+between tabs or independent instances.
+
+Cancellation before the authenticator publishes a successful session clears
+partial grants. A page closed by the success notification keeps its session.
+A client cancellation cannot recall an email or undo an accepted credential.
 
 Only a verified interactive assertion reaches `CompleteLoginAsync`.
 Remember me starts unchecked. Selecting it permits the ordinary browser

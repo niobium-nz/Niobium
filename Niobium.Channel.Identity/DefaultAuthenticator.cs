@@ -15,7 +15,7 @@ namespace Niobium.Channel.Identity
     {
         private static readonly Dictionary<string, StorageSignature> emptyResourceToken = [];
         private readonly SemaphoreSlim initializationLock = new(1, 1);
-        private readonly SemaphoreSlim verifiedLoginLock = new(1, 1);
+        private readonly SemaphoreSlim sessionWrites = new(1, 1);
         private bool disposed;
         private bool isInitialized;
         private bool rememberSession;
@@ -23,118 +23,138 @@ namespace Niobium.Channel.Identity
         private static string? savedAccessToken;
         private readonly Dictionary<string, StorageSignature> signatures = [];
 
-        // The authentication state provider can run while browser storage is awaiting JS.
-        // Only the completing login may inspect the candidate until it is committed.
-        private volatile bool adoptingSession;
+        // A login or logout supersedes earlier work immediately. Serialize the browser
+        // writes, then publish the pair only after all writes for that session complete.
+        private long sessionVersion;
+        private long publishedVersion;
+        private long Version => Interlocked.Read(ref sessionVersion);
+        private bool IsPublished => Interlocked.Read(ref publishedVersion) == Version;
         private JsonWebToken? identityToken;
         private JsonWebToken? accessToken;
-        public JsonWebToken? IDToken => adoptingSession ? null : identityToken;
-        public JsonWebToken? AccessToken => adoptingSession ? null : accessToken;
+
+        public JsonWebToken? IDToken => IsPublished ? identityToken : null;
+        public JsonWebToken? AccessToken => IsPublished ? accessToken : null;
+
+        private async Task<bool> WriteSessionAsync(long version, Func<Task> write)
+        {
+            await sessionWrites.WaitAsync();
+            try
+            {
+                if (version != Version)
+                    return false;
+                await write();
+                return version == Version;
+            }
+            finally
+            {
+                sessionWrites.Release();
+            }
+        }
 
         public async Task<bool> GetAuthenticateStatus(CancellationToken cancellationToken = default)
         {
             await InitializeAsync();
-            if (adoptingSession)
+            var version = Version;
+            if (!IsPublished)
                 return false;
 
-            bool authenticated = await CheckSessionAsync(cancellationToken);
-            return authenticated && !adoptingSession;
+            bool authenticated = await CheckSessionAsync(version, cancellationToken);
+            return authenticated && version == Version;
         }
 
         private bool IsCurrent(JsonWebToken? token, DateTime now) =>
             token != null && now - token.ValidFrom > -options.Value.MaxClockSkewTolerence
                 && token.ValidTo - now > -options.Value.MaxClockSkewTolerence;
 
-        private async Task<bool> CheckSessionAsync(CancellationToken cancellationToken)
+        private async Task<bool> CheckSessionAsync(long version, CancellationToken cancellationToken)
         {
-            var identity = identityToken;
+            if (version != Version)
+                return false;
+
             var bearer = accessToken;
             DateTime now = DateTime.UtcNow;
             if (IsCurrent(bearer, now))
                 return true;
 
-            bool tokenRevoked = bearer != null;
-            if (tokenRevoked)
+            if (bearer != null)
             {
-                await InitializeAccessTokenAsync(null, false);
-                if (!ReferenceEquals(identity, identityToken))
-                    return false;
-            }
-
-            if (identity != null && IsCurrent(identity, now))
-            {
-                await RefreshAccessTokenAsync(identity.EncodedToken, rememberSession, cancellationToken);
-                if (!ReferenceEquals(identity, identityToken))
+                bool current = await WriteSessionAsync(version, () => ReferenceEquals(bearer, accessToken)
+                    ? InitializeAccessTokenAsync(null, false) : Task.CompletedTask);
+                if (!current)
                     return false;
                 if (IsCurrent(accessToken, DateTime.UtcNow))
                     return true;
             }
 
-            if (tokenRevoked)
+            var identity = identityToken;
+            if (identity != null && IsCurrent(identity, now))
             {
-                await OnAuthenticationUpdated(false, cancellationToken);
+                await RefreshAccessTokenAsync(identity.EncodedToken, rememberSession, cancellationToken);
+                if (version != Version)
+                    return false;
+                if (IsCurrent(accessToken, DateTime.UtcNow))
+                    return true;
             }
+
+            if (bearer != null && version == Version)
+                await OnAuthenticationUpdated(false, cancellationToken);
             return false;
         }
 
         public async Task<IEnumerable<Claim>?> GetClaimsAsync(CancellationToken cancellationToken = default)
         {
-            await InitializeAsync();
+            var version = Version;
             bool authenticated = await GetAuthenticateStatus(cancellationToken);
-            return authenticated ? AccessToken?.Claims : null;
+            return authenticated && version == Version ? AccessToken?.Claims : null;
         }
 
         public virtual async Task<LoginResult> LoginAsync(string scheme, string identity, string? credential, bool remember, CancellationToken cancellationToken = default)
         {
+            var version = Version;
             await InitializeAsync();
-
             try
             {
                 AccessTokenResponse result = await identityService.RequestIDTokenAsync(scheme, identity, credential, cancellationToken);
-                if (result.StatusCode == HttpStatusCode.Unauthorized)
-                {
-                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
-                }
-
-                if (result.StatusCode == HttpStatusCode.Forbidden && result.Challenge.HasValue)
+                if (result.StatusCode == HttpStatusCode.Unauthorized ||
+                    (result.StatusCode == HttpStatusCode.Forbidden && result.Challenge.HasValue))
                 {
                     return new LoginResult
                     {
-                        IsSuccess = false,
                         Error = result.Error,
                         StatusCode = result.StatusCode,
-                        Challenge = result.Challenge.Value,
-                        ChallengeSubject = result.ChallengeSubject
+                        Challenge = result.StatusCode == HttpStatusCode.Forbidden ? result.Challenge : null,
+                        ChallengeSubject = result.StatusCode == HttpStatusCode.Forbidden ? result.ChallengeSubject : null
                     };
                 }
 
                 if (result.Token == null)
                 {
-                    await InitializeIDTokenAsync(null, false);
-                    await OnAuthenticationUpdated(false, cancellationToken);
-                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
+                    await EndSessionAsync(version, cancellationToken);
+                    return new LoginResult { Error = result.Error, StatusCode = result.StatusCode };
                 }
-                else
+
+                if (Interlocked.CompareExchange(ref sessionVersion, version + 1, version) != version)
+                    return new LoginResult();
+                version++;
+                if (!remember)
+                    await ClearSessionAsync(version, cancellationToken);
+
+                bool current = await WriteSessionAsync(version, () =>
                 {
-                    // A fresh nonremembered login must discard previous persisted grants,
-                    // even if Identity returns the exact same assertion as before.
-                    if (!remember)
-                        await LogoutAsync(cancellationToken);
                     rememberSession = remember;
-                    await InitializeIDTokenAsync(result.Token, remember);
-                    AccessTokenResponse exchange = await RefreshAccessTokenAsync(result.Token, remember, cancellationToken);
-                    bool success = await GetAuthenticateStatus(cancellationToken);
-                    await OnAuthenticationUpdated(success, cancellationToken);
-                    return new LoginResult
-                    {
-                        IsSuccess = success, Error = exchange.Token == null ? exchange.Error : null,
-                        StatusCode = success ? HttpStatusCode.OK : exchange.Token == null ? exchange.StatusCode : null
-                    };
-                }
+                    return InitializeIDTokenAsync(result.Token, remember);
+                });
+                if (!current)
+                    return new LoginResult();
+
+                AccessTokenResponse exchange = await RefreshAccessTokenAsync(result.Token, remember, cancellationToken);
+                if (exchange.Token == null)
+                    return new LoginResult { Error = exchange.Error, StatusCode = exchange.StatusCode };
+                return await PublishSessionAsync(version, cancellationToken);
             }
-            catch (Exception)
+            catch
             {
-                await LogoutAsync(cancellationToken);
+                await EndSessionAsync(version, CancellationToken.None);
                 throw;
             }
         }
@@ -148,87 +168,108 @@ namespace Niobium.Channel.Identity
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(identityAssertion);
             cancellationToken.ThrowIfCancellationRequested();
+            var version = Interlocked.Increment(ref sessionVersion);
             await InitializeAsync();
-
-            // Finish any canceled storage writes and their cleanup before a replacement login
-            // can adopt a new session on the same authenticator.
-            await verifiedLoginLock.WaitAsync(cancellationToken);
             try
             {
                 AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(identityAssertion, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-
-                // Always clear prior resource-token state before adopting a different login.
-                adoptingSession = true;
-                await LogoutAsync(CancellationToken.None);
+                await ClearSessionAsync(version, CancellationToken.None);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Token == null)
-                    return new LoginResult { IsSuccess = false, Error = result.Error, StatusCode = result.StatusCode };
+                    return new LoginResult { Error = result.Error, StatusCode = result.StatusCode };
 
-                rememberSession = remember;
-                await InitializeIDTokenAsync(identityAssertion, remember);
-                cancellationToken.ThrowIfCancellationRequested();
-                await InitializeAccessTokenAsync(result.Token, remember);
-                cancellationToken.ThrowIfCancellationRequested();
-                bool success = await CheckSessionAsync(cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!success)
+                bool current = await WriteSessionAsync(version, async () =>
                 {
-                    await LogoutAsync(CancellationToken.None);
+                    rememberSession = remember;
+                    await InitializeIDTokenAsync(identityAssertion, remember);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (version == Version)
+                        await InitializeAccessTokenAsync(result.Token, remember);
+                });
+                if (!current)
                     return new LoginResult();
-                }
-
-                // Publishing success may itself dispose the form. The session is committed here.
-                adoptingSession = false;
-                await OnAuthenticationUpdated(true, CancellationToken.None);
-                return new LoginResult { IsSuccess = true, StatusCode = HttpStatusCode.OK };
+                return await PublishSessionAsync(version, cancellationToken);
             }
-            catch (Exception)
+            catch
             {
-                await LogoutAsync(CancellationToken.None);
+                await EndSessionAsync(version, CancellationToken.None);
                 throw;
             }
-            finally
+        }
+
+        private async Task<LoginResult> PublishSessionAsync(long version, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool success = await CheckSessionAsync(version, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!success || version != Version)
             {
-                adoptingSession = false;
-                verifiedLoginLock.Release();
+                await EndSessionAsync(version, CancellationToken.None);
+                return new LoginResult();
             }
+
+            // Notification handlers can query the session and may close the successful form.
+            Interlocked.Exchange(ref publishedVersion, version);
+            await OnAuthenticationUpdated(true, CancellationToken.None);
+            return version == Version
+                ? new LoginResult { IsSuccess = true, StatusCode = HttpStatusCode.OK }
+                : new LoginResult();
         }
 
         public async Task LogoutAsync(CancellationToken cancellationToken = default)
         {
+            var version = Interlocked.Increment(ref sessionVersion);
             await InitializeAsync();
-            // Invalidate in-memory grants before the first asynchronous storage operation.
-            rememberSession = false;
-            accessToken = null;
-            signatures.Clear();
-            await InitializeIDTokenAsync(null, false);
-            await OnAuthenticationUpdated(false, cancellationToken);
+            await ClearSessionAsync(version, cancellationToken);
+        }
+
+        // A late error or cancellation belongs only to the session that initiated it.
+        private Task EndSessionAsync(long version, CancellationToken cancellationToken) =>
+            Interlocked.CompareExchange(ref sessionVersion, version + 1, version) == version
+                ? ClearSessionAsync(version + 1, cancellationToken)
+                : Task.CompletedTask;
+
+        private async Task ClearSessionAsync(long version, CancellationToken cancellationToken)
+        {
+            bool current = await WriteSessionAsync(version, () =>
+            {
+                rememberSession = false;
+                accessToken = null;
+                signatures.Clear();
+                return InitializeIDTokenAsync(null, false);
+            });
+            if (current)
+                await OnAuthenticationUpdated(false, cancellationToken);
         }
 
         public virtual async Task<string> RetrieveResourceTokenAsync(ResourceType type, string resource, string? partition, string? id, CancellationToken cancellationToken = default)
         {
-            await InitializeAsync();
+            var version = Version;
             bool authenticated = await GetAuthenticateStatus(cancellationToken);
-            if (!authenticated)
-            {
+            var bearer = AccessToken;
+            if (!authenticated || bearer == null || version != Version)
                 throw new ApplicationException(InternalError.AuthenticationRequired);
-            }
 
             string key = BuildResourceTokenCacheKey(type, resource, partition, id);
-            if (signatures.TryGetValue(key, out StorageSignature? value))
+            string? cached = null;
+            bool current = await WriteSessionAsync(version, async () =>
             {
-                if (value.Expires < DateTimeOffset.UtcNow)
+                if (!signatures.TryGetValue(key, out StorageSignature? value))
+                    return;
+                if (value.Expires >= DateTimeOffset.UtcNow)
+                    cached = value.Signature;
+                else
                 {
                     signatures.Remove(key);
                     if (rememberSession)
                         await SaveResourceTokensAsync(signatures);
                 }
-                else
-                {
-                    return value.Signature;
-                }
-            }
+            });
+            if (!current)
+                throw new ApplicationException(InternalError.AuthenticationRequired);
+            if (cached != null)
+                return cached;
 
             StringBuilder uri = new($"{options.Value.ResourceTokenHost}{options.Value.ResourceTokenEndpoint}?type={(int)type}&resource={resource.Trim()}");
             if (!string.IsNullOrWhiteSpace(partition))
@@ -243,17 +284,21 @@ namespace Niobium.Channel.Identity
                 uri.Append(id);
             }
 
-            ResourceTokenResponse result = await identityService.RequestResourceTokenAsync(AccessToken!.EncodedToken, type, resource, partition, id, cancellationToken);
+            ResourceTokenResponse result = await identityService.RequestResourceTokenAsync(bearer.EncodedToken, type, resource, partition, id, cancellationToken);
             if (result.StatusCode == HttpStatusCode.Unauthorized || result.Token == null)
             {
-                await InitializeIDTokenAsync(null, false);
-                await OnAuthenticationUpdated(false, cancellationToken);
+                await EndSessionAsync(version, cancellationToken);
                 throw new ApplicationException((int)result.StatusCode, "Resource access authorization failed");
             }
 
-            signatures.Add(key, result.Token);
-            if (rememberSession)
-                await SaveResourceTokensAsync(signatures);
+            current = await WriteSessionAsync(version, async () =>
+            {
+                signatures[key] = result.Token;
+                if (rememberSession)
+                    await SaveResourceTokensAsync(signatures);
+            });
+            if (!current)
+                throw new ApplicationException(InternalError.AuthenticationRequired);
             return result.Token.Signature;
         }
 
@@ -403,27 +448,22 @@ namespace Niobium.Channel.Identity
         protected virtual async Task<AccessTokenResponse> RefreshAccessTokenAsync(string idToken, bool remember, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(idToken, nameof(idToken));
-            // Logout and replacement may finish while a renewal is in flight. Neither a
-            // late token nor an old rejection may change the replacement session.
-            var identity = identityToken;
+            var version = Version;
             AccessTokenResponse result = await identityService.RefreshAccessTokenAsync(idToken, cancellationToken);
-            if (!ReferenceEquals(identity, identityToken))
+            if (version != Version)
                 return result;
 
             if (result.Token != null)
             {
-                await InitializeAccessTokenAsync(result.Token, remember);
+                await WriteSessionAsync(version, () => InitializeAccessTokenAsync(result.Token, remember));
+            }
+            else if (result.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                await EndSessionAsync(version, cancellationToken);
             }
             else
             {
-                if (result.StatusCode == HttpStatusCode.Unauthorized)
-                {
-                    await LogoutAsync(cancellationToken);
-                }
-                else
-                {
-                    throw new ApplicationException((int)result.StatusCode, "Failed to refresh access token.");
-                }
+                throw new ApplicationException((int)result.StatusCode, "Failed to refresh access token.");
             }
             return result;
         }
@@ -444,7 +484,7 @@ namespace Niobium.Channel.Identity
             if (disposing)
             {
                 initializationLock.Dispose();
-                verifiedLoginLock.Dispose();
+                sessionWrites.Dispose();
             }
             return ValueTask.CompletedTask;
         }
